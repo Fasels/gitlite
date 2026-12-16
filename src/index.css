@@ -1,0 +1,201 @@
+@import "tailwindcss";
+
+:root {
+  /* JetBrains New UI Light */
+  --jb-bg-root: #f7f8fa;
+  --jb-bg-panel: #f2f4f8;
+  --jb-bg-editor: #ffffff;
+  --jb-bg-toolbar: #f7f8fa;
+  --jb-bg-input: #ffffff;
+  --jb-bg-hover: #e6ebf5;
+  --jb-bg-selected: #d4e2ff;
+  --jb-bg-selected-unfocused: #e5e7eb;
+  --jb-bg-badge: #e6e8ec;
+  --jb-border: #dfe1e5;
+  --jb-border-subtle: #ebecf0;
+  --jb-border-focus: #3574f0;
+  --jb-text-primary: #1d1f24;
+  --jb-text-secondary: #5a5d66;
+  --jb-text-muted: #818594;
+  --jb-accent: #3574f0;
+  --jb-accent-hover: #2d66db;
+  --jb-accent-soft: rgba(53, 116, 240, 0.12);
+
+  /* Git Semantic Colors (Light) */
+  --jb-git-added: #067d17;
+  --jb-git-modified: #0033b3;
+  --jb-git-deleted: #6c707e;
+  --jb-git-renamed: #0a7b83;
+  --jb-git-untracked: #9e2927;
+  --jb-git-conflict: #db3b4b;
+
+  /* Diff Colors (Light) */
+  --jb-diff-add-bg: #e6f4ea;
+  --jb-diff-add-gutter: #ccebd5;
+  --jb-diff-del-bg: #fce8e6;
+  --jb-diff-del-gutter: #f6cac6;
+  --jb-diff-hunk-bg: #edf2fc;
+  --jb-diff-hunk-text: #3574f0;
+
+  /* Ref Badges (Light) */
+  --jb-ref-head-bg: #fff3cd;
+  --jb-ref-head-border: #d9a441;
+  --jb-ref-head-text: #7c5600;
+  --jb-ref-local-bg: #e3f2e6;
+  --jb-ref-local-border: #59a869;
+  --jb-ref-local-text: #1b5e20;
+  --jb-ref-remote-bg: #ede7f6;
+  --jb-ref-remote-border: #9575cd;
+  --jb-ref-remote-text: #4527a0;
+  --jb-ref-tag-bg: #f1f3f5;
+  --jb-ref-tag-border: #adb5bd;
+  --jb-ref-tag-text: #495057;
+
+  --jb-scrollbar: rgba(100, 108, 125, 0.28);
+  --jb-scrollbar-hover: rgba(100, 108, 125, 0.48);
+}
+
+.dark {
+  /* JetBrains New UI Dark (IntelliJ / PyCharm) */
+  --jb-bg-root: #1e1f22;
+  --jb-bg-panel: #2b2d30;
+  --jb-bg-editor: #1e1f22;
+  --jb-bg-toolbar: #2b2d30;
+  --jb-bg-input: #1e1f22;
+  --jb-bg-hover: #32353b;
+  --jb-bg-selected: #2e436e;
+  --jb-bg-selected-unfocused: #35373c;
+  --jb-bg-badge: #393b40;
+  --jb-border: #393b40;
+  --jb-border-subtle: #2f3136;
+  --jb-border-focus: #3574f0;
+  --jb-text-primary: #dfe1e5;
+  --jb-text-secondary: #a8adbd;
+  --jb-text-muted: #6f737a;
+  --jb-accent: #3574f0;
+  --jb-accent-hover: #4682fa;
+  --jb-accent-soft: rgba(53, 116, 240, 0.22);
+
+  /* Git Semantic Colors (JetBrains Darcula / New UI Dark) */
+  --jb-git-added: #6aab73;
+  --jb-git-modified: #548af7;
+  --jb-git-deleted: #868a91;
+  --jb-git-renamed: #2aacb8;
+  --jb-git-untracked: #c75450;
+  --jb-git-conflict: #f75464;
+
+  /* Diff Colors (JetBrains Dark) */
+  --jb-diff-add-bg: rgba(73, 156, 84, 0.18);
+  --jb-diff-add-gutter: rgba(73, 156, 84, 0.30);
+  --jb-diff-del-bg: rgba(219, 88, 96, 0.17);
+  --jb-diff-del-gutter: rgba(219, 88, 96, 0.28);
+  --jb-diff-hunk-bg: rgba(53, 116, 240, 0.12);
+  --jb-diff-hunk-text: #70aeff;
+
+  /* Ref Badges (JetBrains Dark) */
+  --jb-ref-head-bg: rgba(229, 192, 123, 0.18);
+  --jb-ref-head-border: rgba(229, 192, 123, 0.55);
+  --jb-ref-head-text: #f2d08a;
+  --jb-ref-local-bg: rgba(87, 150, 92, 0.20);
+  --jb-ref-local-border: rgba(106, 171, 115, 0.55);
+  --jb-ref-local-text: #8cd495;
+  --jb-ref-remote-bg: rgba(152, 118, 170, 0.22);
+  --jb-ref-remote-border: rgba(176, 138, 199, 0.50);
+  --jb-ref-remote-text: #cda8e6;
+  --jb-ref-tag-bg: rgba(134, 138, 145, 0.18);
+  --jb-ref-tag-border: rgba(134, 138, 145, 0.45);
+  --jb-ref-tag-text: #ced0d6;
+
+  --jb-scrollbar: rgba(134, 138, 145, 0.28);
+  --jb-scrollbar-hover: rgba(134, 138, 145, 0.5);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--jb-bg-root);
+  color: var(--jb-text-primary);
+  font-family: "Inter", "Segoe UI", "Microsoft YaHei UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.font-mono-jb {
+  font-family: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, "Courier New", monospace;
+}
+
+/* Crisp JetBrains-style scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--jb-scrollbar);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--jb-scrollbar-hover);
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Resizer handle */
+.jb-resizer-x {
+  width: 4px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background-color 120ms ease;
+  flex-shrink: 0;
+  position: relative;
+}
+.jb-resizer-x::after {
+  content: "";
+  position: absolute;
+  inset: 0 1.5px;
+  background: var(--jb-border);
+}
+.jb-resizer-x:hover::after,
+.jb-resizer-x:active::after {
+  inset: 0 1px;
+  background: var(--jb-accent);
+}
+
+.jb-resizer-y {
+  height: 4px;
+  cursor: row-resize;
+  background: transparent;
+  flex-shrink: 0;
+  position: relative;
+}
+.jb-resizer-y::after {
+  content: "";
+  position: absolute;
+  inset: 1.5px 0;
+  background: var(--jb-border);
+}
+.jb-resizer-y:hover::after,
+.jb-resizer-y:active::after {
+  inset: 1px 0;
+  background: var(--jb-accent);
+}
+
+/* JetBrains focus ring */
+input:focus,
+textarea:focus,
+select:focus {
+  outline: none;
+  border-color: var(--jb-border-focus) !important;
+  box-shadow: 0 0 0 2px var(--jb-accent-soft);
+}
