@@ -13,6 +13,7 @@ import type {
   WorkingTreeStatus,
   WorkspaceStore,
 } from "../types/git";
+import { LOCAL_ACCOUNT } from "../types/git";
 
 const now = Math.floor(Date.now() / 1000);
 const h = (hoursAgo: number) => now - hoursAgo * 3600;
@@ -287,16 +288,18 @@ function createSampleDiff(filePath: string): FileDiff {
 
 function buildMockRepo(
   repo: RepoEntry,
-  account: Account,
+  account: Account | undefined,
   mismatchIdentity = false
 ): MockRepoData {
   const commits = makeGitLiteCommits();
+  const userName = account?.name ?? "Local Developer";
+  const userEmail = account?.email ?? "developer@example.com";
   if (repo.id !== "repo_gitlite") {
     commits[0] = {
       ...commits[0],
       subject: `feat(${repo.name}): upgrade core pipeline and telemetry`,
-      authorName: account.name,
-      authorEmail: account.email,
+      authorName: userName,
+      authorEmail: userEmail,
       refs: [
         { name: "main", kind: "local", isHead: true },
         { name: "origin/main", kind: "remote", isHead: false },
@@ -306,6 +309,7 @@ function buildMockRepo(
 
   const details: Record<string, CommitDetail> = {};
   for (const c of commits) {
+    if (!account) c.refs = c.refs.filter((ref) => ref.kind !== "remote");
     details[c.hash] = {
       ...c,
       files: [
@@ -347,8 +351,8 @@ function buildMockRepo(
     };
   }
 
-  const effEmail = mismatchIdentity ? "other-dev@personal.dev" : account.email;
-  const effName = mismatchIdentity ? "Other Profile" : account.name;
+  const effEmail = mismatchIdentity ? "other-dev@personal.dev" : userEmail;
+  const effName = mismatchIdentity ? "Other Profile" : userName;
 
   return {
     summary: {
@@ -365,10 +369,11 @@ function buildMockRepo(
       untrackedCount: repo.id === "repo_gitlite" ? 1 : 0,
       ahead: repo.id === "repo_gitlite" ? 1 : 0,
       behind: repo.id === "repo_billing" ? 2 : 0,
-      remoteUrl: `https://${account.provider}.com/${account.name.toLowerCase().replace(/\s+/g, "")}/${repo.name}.git`,
+      hasRemote: !!account,
+      remoteUrl: account ? `https://${account.provider}.com/${account.name.toLowerCase().replace(/\s+/g, "")}/${repo.name}.git` : null,
       localUserName: effName,
       localUserEmail: effEmail,
-      managedSshKeyPath: account.sshKeyPath,
+      managedSshKeyPath: account?.sshKeyPath,
       effectiveUserName: effName,
       effectiveUserEmail: effEmail,
       lastCommitSubject: commits[0].subject,
@@ -386,7 +391,7 @@ function buildMockRepo(
           isCurrent: true,
           commitHash: "9f4c2a1",
           commitSubject: commits[0].subject,
-          upstream: "origin/main",
+          upstream: account ? "origin/main" : null,
           ahead: repo.id === "repo_gitlite" ? 1 : 0,
           behind: repo.id === "repo_billing" ? 2 : 0,
           lastCommitTimestamp: h(1),
@@ -399,7 +404,7 @@ function buildMockRepo(
           isCurrent: false,
           commitHash: "7d1b4e8",
           commitSubject: commits[1].subject,
-          upstream: "origin/feat/commit-graph-svg",
+          upstream: account ? "origin/feat/commit-graph-svg" : null,
           ahead: 0,
           behind: 0,
           lastCommitTimestamp: h(3),
@@ -431,7 +436,7 @@ function buildMockRepo(
           lastCommitTimestamp: h(26),
         },
       ],
-      remote: [
+      remote: !account ? [] : [
         {
           name: "origin/main",
           fullName: "refs/remotes/origin/main",
@@ -557,7 +562,7 @@ class MockGitBackend {
   constructor() {
     this.store = JSON.parse(JSON.stringify(initialStore));
     for (const repo of this.store.repos) {
-      const acc = this.store.accounts.find((a) => a.id === repo.accountId)!;
+      const acc = this.store.accounts.find((a) => a.id === repo.accountId);
       this.repoData.set(repo.path, buildMockRepo(repo, acc, repo.id === "repo_billing"));
     }
   }
@@ -567,13 +572,12 @@ class MockGitBackend {
     if (!data) {
       const repo = this.store.repos.find((r) => r.path === path) ?? {
         id: "repo_tmp",
-        accountId: this.store.accounts[0]?.id ?? "acc_personal",
+        accountId: LOCAL_ACCOUNT.id,
         name: path.split(/[\\/]/).pop() || "repo",
         path,
         addedAt: Date.now(),
       };
-      const acc =
-        this.store.accounts.find((a) => a.id === repo.accountId) ?? this.store.accounts[0];
+      const acc = this.store.accounts.find((a) => a.id === repo.accountId);
       data = buildMockRepo(repo, acc, false);
       this.repoData.set(path, data);
     }
@@ -605,15 +609,14 @@ class MockGitBackend {
   addRepo(accountId: string, name: string, path: string): WorkspaceStore {
     if (!this.store.repos.some((r) => r.accountId === accountId && r.path === path)) {
       const entry: RepoEntry = {
-        id: `repo_${Date.now()}`,
+        id: `repo_${crypto.randomUUID()}`,
         accountId,
         name,
         path,
         addedAt: Date.now(),
       };
       this.store.repos.push(entry);
-      const acc = this.store.accounts.find((a) => a.id === accountId) ?? this.store.accounts[0];
-      this.repoData.set(path, buildMockRepo(entry, acc, false));
+      this.getOrCreateRepo(path);
     }
     return this.getWorkspaceStore();
   }
@@ -625,7 +628,11 @@ class MockGitBackend {
 
   moveRepoToAccount(repoId: string, targetAccountId: string): WorkspaceStore {
     const repo = this.store.repos.find((r) => r.id === repoId);
-    if (repo) repo.accountId = targetAccountId;
+    if (!repo) throw new Error("仓库记录不存在，请刷新后重试");
+    if (this.store.repos.some((r) => r.accountId === targetAccountId && r.path === repo.path)) {
+      throw new Error("目标分组已包含此仓库");
+    }
+    repo.accountId = targetAccountId;
     return this.getWorkspaceStore();
   }
 
@@ -903,7 +910,7 @@ class MockGitBackend {
       totalDeletions: d.working.staged.length * 3,
     };
     d.working.staged = [];
-    d.summary.ahead += 1;
+    if (d.summary.hasRemote) d.summary.ahead += 1;
     d.summary.headHash = shortHash;
     d.summary.lastCommitSubject = subject;
     return {

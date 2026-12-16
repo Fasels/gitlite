@@ -1,5 +1,8 @@
 export type AccountProvider = "github" | "gitlab" | "gitee" | "bitbucket" | "custom";
 
+// Only the group ID is stored on repositories. This built-in group has no Git identity.
+export const LOCAL_ACCOUNT = { id: "local", name: "本地仓库", color: "#397A80" } as const;
+
 export interface Account {
   id: string;
   name: string;
@@ -46,6 +49,7 @@ export interface RepoSummary {
   untrackedCount: number;
   ahead: number;
   behind: number;
+  hasRemote: boolean;
   remoteUrl?: string | null;
   localUserName?: string | null;
   localUserEmail?: string | null;

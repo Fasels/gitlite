@@ -509,6 +509,7 @@ pub fn get_repo_summary(repo_id: &str, path: &str) -> RepoSummary {
             untracked_count: 0,
             ahead: 0,
             behind: 0,
+            has_remote: false,
             remote_url: None,
             local_user_name: None,
             local_user_email: None,
@@ -557,6 +558,9 @@ pub fn get_repo_summary(repo_id: &str, path: &str) -> RepoSummary {
         .ok()
         .filter(|r| r.success && !r.stdout.trim().is_empty())
         .map(|r| r.stdout.trim().to_string());
+    // A repository can have remotes without one named origin.
+    let has_remote = remote_url.is_some()
+        || run_git_stdout(path, &["remote"]).is_ok_and(|names| !names.trim().is_empty());
 
     let local_user_name = run_git(Some(path), &["config", "--local", "--get", "user.name"])
         .ok()
@@ -607,6 +611,7 @@ pub fn get_repo_summary(repo_id: &str, path: &str) -> RepoSummary {
         untracked_count,
         ahead,
         behind,
+        has_remote,
         remote_url,
         local_user_name,
         local_user_email,

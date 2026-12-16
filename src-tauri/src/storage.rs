@@ -7,6 +7,28 @@ use tauri::{AppHandle, Manager};
 // add_repo runs off the UI thread. Serialize each complete read/modify/write.
 static STORE_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+// Matches LOCAL_ACCOUNT.id on the frontend. Only repository entries use this ID.
+const LOCAL_GROUP: &str = "local";
+
+fn check_group(store: &WorkspaceStore, id: &str) -> Result<(), String> {
+    if id == LOCAL_GROUP || store.accounts.iter().any(|account| account.id == id) {
+        Ok(())
+    } else {
+        Err("目标分组不存在，请刷新后重试".into())
+    }
+}
+
+fn repo_in_group<'a>(store: &'a WorkspaceStore, group: &str, path: &str) -> Option<&'a RepoEntry> {
+    let normalized = path.replace('\\', "/");
+    store.repos.iter().find(|repo| {
+        if repo.account_id != group {
+            return false;
+        }
+        let saved = repo.path.replace('\\', "/");
+        saved == normalized || (cfg!(windows) && saved.eq_ignore_ascii_case(&normalized))
+    })
+}
+
 pub fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -55,6 +77,9 @@ pub fn save_store(app: &AppHandle, store: &WorkspaceStore) -> Result<(), String>
 }
 
 pub fn upsert_account(app: &AppHandle, mut account: Account) -> Result<WorkspaceStore, String> {
+    if account.id == LOCAL_GROUP {
+        return Err("本地仓库分组不设置账号身份".into());
+    }
     let _guard = STORE_WRITE.lock().map_err(|e| e.to_string())?;
     let mut store = load_store(app)?;
     if account.id.trim().is_empty() {
@@ -73,6 +98,9 @@ pub fn upsert_account(app: &AppHandle, mut account: Account) -> Result<Workspace
 }
 
 pub fn delete_account(app: &AppHandle, account_id: &str) -> Result<WorkspaceStore, String> {
+    if account_id == LOCAL_GROUP {
+        return Err("不能删除本地仓库分组".into());
+    }
     let _guard = STORE_WRITE.lock().map_err(|e| e.to_string())?;
     let mut store = load_store(app)?;
     store.accounts.retain(|a| a.id != account_id);
@@ -89,12 +117,8 @@ pub fn add_repo(
 ) -> Result<(WorkspaceStore, String), String> {
     let _guard = STORE_WRITE.lock().map_err(|e| e.to_string())?;
     let mut store = load_store(app)?;
-    let normalized = path.replace('\\', "/");
-    if let Some(existing) = store.repos.iter().find(|r| {
-        let saved = r.path.replace('\\', "/");
-        r.account_id == account_id
-            && (saved == normalized || (cfg!(windows) && saved.eq_ignore_ascii_case(&normalized)))
-    }) {
+    check_group(&store, &account_id)?;
+    if let Some(existing) = repo_in_group(&store, &account_id, &path) {
         let id = existing.id.clone();
         return Ok((store, id));
     }
@@ -125,9 +149,16 @@ pub fn move_repo_to_account(
 ) -> Result<WorkspaceStore, String> {
     let _guard = STORE_WRITE.lock().map_err(|e| e.to_string())?;
     let mut store = load_store(app)?;
-    if let Some(repo) = store.repos.iter_mut().find(|r| r.id == repo_id) {
-        repo.account_id = target_account_id.to_string();
+    check_group(&store, target_account_id)?;
+    let index = store
+        .repos
+        .iter()
+        .position(|repo| repo.id == repo_id)
+        .ok_or("仓库记录不存在，请刷新后重试")?;
+    if repo_in_group(&store, target_account_id, &store.repos[index].path).is_some() {
+        return Err("目标分组已包含此仓库".into());
     }
+    store.repos[index].account_id = target_account_id.to_string();
     save_store(app, &store)?;
     Ok(store)
 }

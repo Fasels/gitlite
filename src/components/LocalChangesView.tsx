@@ -499,18 +499,20 @@ export const LocalChangesView: React.FC<LocalChangesViewProps> = ({
                 <Send size={12} />
                 <span>Commit</span>
               </button>
-              <button
-                onClick={() => handleCommit(true)}
-                disabled={
-                  !!busyAction || !message.trim() || (staged.length === 0 && !amend)
-                }
-                className="h-7 px-2.5 rounded border text-[12px] text-[var(--jb-text-primary)] hover:bg-[var(--jb-bg-hover)] flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                style={{ borderColor: "var(--jb-border)" }}
-                title="提交并推送到远程"
-              >
-                <ArrowUpFromLine size={12} className="text-[#6AAB73]" />
-                <span>Commit &amp; Push</span>
-              </button>
+              {activeSummary?.hasRemote && (
+                <button
+                  onClick={() => handleCommit(true)}
+                  disabled={
+                    !!busyAction || !message.trim() || (staged.length === 0 && !amend)
+                  }
+                  className="h-7 px-2.5 rounded border text-[12px] text-[var(--jb-text-primary)] hover:bg-[var(--jb-bg-hover)] flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  style={{ borderColor: "var(--jb-border)" }}
+                  title="提交并推送到远程"
+                >
+                  <ArrowUpFromLine size={12} className="text-[#6AAB73]" />
+                  <span>Commit &amp; Push</span>
+                </button>
+              )}
             </div>
           </div>
 

@@ -3,7 +3,6 @@ import {
   GitCommitHorizontal,
   FileDiff as FileDiffIcon,
   FolderGit2,
-  Plus,
   ScanSearch,
 } from "lucide-react";
 import type {
@@ -22,6 +21,7 @@ import type {
   WorkingTreeStatus,
   WorkspaceStore,
 } from "./types/git";
+import { LOCAL_ACCOUNT } from "./types/git";
 import { gitService, isTauriRuntime } from "./services/gitService";
 import { ACCOUNT_COLORS } from "./utils/format";
 import { TopToolbar } from "./components/TopToolbar";
@@ -50,7 +50,7 @@ export function App() {
 
   // Workspace state
   const [store, setStore] = useState<WorkspaceStore>({ accounts: [], repos: [] });
-  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [selectedAccountId, setSelectedAccountId] = useState<string>(LOCAL_ACCOUNT.id);
   const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null);
   const [summaries, setSummaries] = useState<Record<string, RepoSummary>>({});
 
@@ -191,12 +191,8 @@ export function App() {
         const ws = await gitService.getWorkspaceStore();
         if (cancelled) return;
         setStore(ws);
-        const firstRepo = ws.repos.find((r) => r.accountId === ws.accounts[0]?.id);
-        if (ws.accounts.length > 0) {
-          const firstAcc = ws.accounts[0];
-          setSelectedAccountId(firstAcc.id);
-          if (firstRepo) setSelectedRepoId(firstRepo.id);
-        }
+        const firstRepo = ws.repos.find((r) => r.accountId === LOCAL_ACCOUNT.id);
+        setSelectedRepoId(firstRepo?.id ?? null);
         refreshSummaries(ws.repos.filter((r) => r.id !== firstRepo?.id));
       } catch (e) {
         showToast(`加载工作区失败: ${String(e)}`, "error");
@@ -484,10 +480,8 @@ export function App() {
       const next = await gitService.deleteAccount(acc.id);
       setStore(next);
       if (selectedAccountId === acc.id) {
-        const nextAcc = next.accounts[0] ?? null;
-        setSelectedAccountId(nextAcc?.id ?? null);
-        const nextRepo = nextAcc ? next.repos.find((r) => r.accountId === nextAcc.id) : null;
-        setSelectedRepoId(nextRepo?.id ?? null);
+        setSelectedAccountId(LOCAL_ACCOUNT.id);
+        setSelectedRepoId(next.repos.find((r) => r.accountId === LOCAL_ACCOUNT.id)?.id ?? null);
       }
       showToast(`已删除账号 ${acc.name}`);
     } catch (e) {
@@ -541,15 +535,11 @@ export function App() {
       });
     }
     setStore(latest);
-    if (!selectedAccountId && latest.accounts.length > 0) {
-      setSelectedAccountId(latest.accounts[0].id);
-    }
     setDetectModalOpen(false);
     showToast(`成功导入 ${items.length} 个 Git 账号`);
   };
 
   const handleAddRepo = async () => {
-    if (!selectedAccountId) return;
     const picked = await gitService.pickDirectory("选择本地 Git 仓库目录");
     if (!picked) return;
     const name = picked.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "repository";
@@ -566,21 +556,29 @@ export function App() {
   };
 
   const handleImportScannedRepos = async (repos: ScannedRepo[]) => {
-    if (!selectedAccountId) return;
     let latest = store;
+    const knownIds = new Set(store.repos.map((repo) => repo.id));
+    const added = new Set<string>();
+    let failed = 0;
     for (const r of repos) {
       try {
-        [latest] = await gitService.addRepo(selectedAccountId, r.name, r.path);
+        const [next, id] = await gitService.addRepo(selectedAccountId, r.name, r.path);
+        latest = next;
+        if (!knownIds.has(id)) added.add(id);
       } catch {
-        // skip invalid
+        failed++;
       }
     }
     setStore(latest);
-    refreshSummaries(latest.repos);
+    const first = !selectedRepoId ? added.values().next().value : undefined;
+    if (first) setSelectedRepoId(first);
+    void refreshSummaries(latest.repos.filter((r) => r.id !== first && added.has(r.id)));
     setScanModalOpen(false);
-    const firstNew = latest.repos.find((r) => r.accountId === selectedAccountId);
-    if (firstNew && !selectedRepoId) setSelectedRepoId(firstNew.id);
-    showToast(`已导入 ${repos.length} 个仓库`);
+    const skipped = repos.length - added.size - failed;
+    const report = [`已导入 ${added.size} 个仓库`];
+    if (skipped) report.push(`${skipped} 个已存在`);
+    if (failed) report.push(`${failed} 个失败`);
+    showToast(report.join("，"), failed ? "error" : "info");
   };
 
   const handleRemoveRepo = async (repo: RepoEntry) => {
@@ -594,13 +592,18 @@ export function App() {
   };
 
   const handleMoveRepo = async (repo: RepoEntry, targetAccountId: string) => {
-    const next = await gitService.moveRepoToAccount(repo.id, targetAccountId);
-    setStore(next);
-    if (selectedRepoId === repo.id) {
-      const fallback = next.repos.find((r) => r.accountId === selectedAccountId) ?? null;
-      setSelectedRepoId(fallback?.id ?? null);
+    try {
+      const next = await gitService.moveRepoToAccount(repo.id, targetAccountId);
+      setStore(next);
+      if (selectedRepoId === repo.id) {
+        const fallback = next.repos.find((r) => r.accountId === selectedAccountId);
+        setSelectedRepoId(fallback?.id ?? null);
+      }
+      const group = next.accounts.find((a) => a.id === targetAccountId) ?? LOCAL_ACCOUNT;
+      showToast(`已将 ${repo.name} 移动到「${group.name}」`);
+    } catch (e) {
+      showToast(`移动仓库失败：${String(e)}`, "error");
     }
-    showToast(`已将 ${repo.name} 移动到目标账号`);
   };
 
   const handleSyncRepoIdentity = (repo: RepoEntry, acc: Account) =>
@@ -720,6 +723,7 @@ export function App() {
           <>
             <div style={{ width: sidebarWidth }} className="shrink-0 h-full min-h-0">
               <AccountRepoSidebar
+                key={selectedAccountId}
                 accounts={store.accounts}
                 repos={store.repos}
                 summaries={summaries}
@@ -769,51 +773,27 @@ export function App() {
                 欢迎使用 GitLite
               </h1>
               <p className="mt-1.5 max-w-md text-[12.5px] text-[var(--jb-text-secondary)]">
-                JetBrains 风格的轻量级多账号 Git 可视化客户端。在左侧创建或导入 Git 账号，并在对应账号下管理本地仓库。
+                {activeAccount
+                  ? `为「${activeAccount.name}」添加 Git 仓库，查看提交记录和本地修改。`
+                  : "直接打开本地 Git 仓库，无需添加账号或配置远端。也可以在左侧添加或导入其他 Git 账号。"}
               </p>
               <div className="mt-5 flex items-center gap-2.5">
-                {!activeAccount ? (
-                  <>
-                    <button
-                      onClick={handleOpenDetectAccounts}
-                      className="h-8 px-3.5 rounded border text-[12.5px] flex items-center gap-1.5 hover:bg-[var(--jb-bg-hover)] cursor-pointer"
-                      style={{ borderColor: "var(--jb-border)" }}
-                    >
-                      <ScanSearch size={14} className="text-[#548AF7]" />
-                      <span>检测本机 Git 账号</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        setEditingAccount(null);
-                        setAccountModalOpen(true);
-                      }}
-                      className="h-8 px-3.5 rounded text-white text-[12.5px] flex items-center gap-1.5 cursor-pointer"
-                      style={{ backgroundColor: "var(--jb-accent)" }}
-                    >
-                      <Plus size={14} />
-                      <span>新建 Git 账号</span>
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      onClick={handleAddRepo}
-                      className="h-8 px-3.5 rounded text-white text-[12.5px] flex items-center gap-1.5 cursor-pointer"
-                      style={{ backgroundColor: "var(--jb-accent)" }}
-                    >
-                      <FolderGit2 size={14} />
-                      <span>添加本地 Git 仓库</span>
-                    </button>
-                    <button
-                      onClick={() => setScanModalOpen(true)}
-                      className="h-8 px-3.5 rounded border text-[12.5px] flex items-center gap-1.5 hover:bg-[var(--jb-bg-hover)] cursor-pointer"
-                      style={{ borderColor: "var(--jb-border)" }}
-                    >
-                      <ScanSearch size={14} className="text-[#548AF7]" />
-                      <span>扫描目录批量导入</span>
-                    </button>
-                  </>
-                )}
+                <button
+                  onClick={handleAddRepo}
+                  className="h-8 px-3.5 rounded text-white text-[12.5px] flex items-center gap-1.5 cursor-pointer"
+                  style={{ backgroundColor: "var(--jb-accent)" }}
+                >
+                  <FolderGit2 size={14} />
+                  <span>添加本地 Git 仓库</span>
+                </button>
+                <button
+                  onClick={() => setScanModalOpen(true)}
+                  className="h-8 px-3.5 rounded border text-[12.5px] flex items-center gap-1.5 hover:bg-[var(--jb-bg-hover)] cursor-pointer"
+                  style={{ borderColor: "var(--jb-border)" }}
+                >
+                  <ScanSearch size={14} className="text-[#548AF7]" />
+                  <span>扫描目录批量导入</span>
+                </button>
               </div>
             </div>
           ) : !repoReady ? (
@@ -868,6 +848,9 @@ export function App() {
                   </button>
                 </div>
 
+                {activeSummary && !activeSummary.hasRemote && (
+                  <span className="text-[11px] text-[var(--jb-text-muted)]">未配置远端</span>
+                )}
                 {activeSummary?.remoteUrl && (
                   <span
                     className="text-[11px] font-mono-jb text-[var(--jb-text-muted)] truncate max-w-[360px] hidden lg:inline"
@@ -1035,9 +1018,9 @@ export function App() {
         />
       )}
 
-      {scanModalOpen && activeAccount && (
+      {scanModalOpen && (
         <ScanReposModal
-          accountName={activeAccount.name}
+          accountName={activeAccount?.name ?? LOCAL_ACCOUNT.name}
           onClose={() => setScanModalOpen(false)}
           onPickRoot={() => gitService.pickDirectory("选择要扫描的工作区根目录")}
           onScan={(dir) => gitService.scanGitRepos(dir, 3)}

@@ -110,7 +110,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     void getCurrentWindow().close();
   };
 
-  const showVcsActions = Boolean(repoReady && activeRepo && activeSummary?.isGitRepo);
+  const showVcsActions = repoReady && activeRepo && activeSummary?.isGitRepo && activeSummary.hasRemote;
 
   return (
     <header

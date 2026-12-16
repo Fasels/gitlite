@@ -396,7 +396,7 @@ interface ScanReposModalProps {
   onClose: () => void;
   onPickRoot: () => Promise<string | null>;
   onScan: (rootDir: string) => Promise<ScannedRepo[]>;
-  onImport: (repos: ScannedRepo[]) => void;
+  onImport: (repos: ScannedRepo[]) => Promise<void>;
 }
 
 export const ScanReposModal: React.FC<ScanReposModalProps> = ({
@@ -408,6 +408,7 @@ export const ScanReposModal: React.FC<ScanReposModalProps> = ({
 }) => {
   const [rootDir, setRootDir] = useState("");
   const [scanning, setScanning] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [results, setResults] = useState<ScannedRepo[]>([]);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
@@ -443,14 +444,19 @@ export const ScanReposModal: React.FC<ScanReposModalProps> = ({
   return (
     <ModalShell
       title={`扫描目录批量导入仓库 → ${accountName}`}
-      onClose={onClose}
+      onClose={() => !importing && onClose()}
       widthClass="w-[540px]"
     >
       <div className="space-y-3 text-[12px]">
         <div className="flex gap-2">
           <input
             value={rootDir}
-            onChange={(e) => setRootDir(e.target.value)}
+            disabled={scanning || importing}
+            onChange={(e) => {
+              setRootDir(e.target.value);
+              setResults([]);
+              setError(null);
+            }}
             placeholder="输入或选择工作区父目录，例如 D:/Project"
             className="flex-1 h-8 px-2.5 rounded border font-mono-jb"
             style={{
@@ -462,6 +468,7 @@ export const ScanReposModal: React.FC<ScanReposModalProps> = ({
           <button
             type="button"
             onClick={handleBrowse}
+            disabled={scanning || importing}
             className="h-8 px-3 rounded border hover:bg-[var(--jb-bg-hover)] text-[var(--jb-text-primary)] cursor-pointer shrink-0"
             style={{ borderColor: "var(--jb-border)" }}
           >
@@ -469,7 +476,7 @@ export const ScanReposModal: React.FC<ScanReposModalProps> = ({
           </button>
           <button
             type="button"
-            disabled={!rootDir.trim() || scanning}
+            disabled={!rootDir.trim() || scanning || importing}
             onClick={() => runScan(rootDir)}
             className="h-8 px-3 rounded text-white flex items-center gap-1 cursor-pointer disabled:opacity-45 shrink-0"
             style={{ backgroundColor: "var(--jb-accent)" }}
@@ -490,6 +497,7 @@ export const ScanReposModal: React.FC<ScanReposModalProps> = ({
               <input
                 type="checkbox"
                 checked={!!selected[r.path]}
+                disabled={scanning || importing}
                 onChange={(e) =>
                   setSelected((prev) => ({ ...prev, [r.path]: e.target.checked }))
                 }
@@ -520,18 +528,26 @@ export const ScanReposModal: React.FC<ScanReposModalProps> = ({
         <div className="pt-2 flex justify-end gap-2 border-t border-[var(--jb-border)]">
           <button
             onClick={onClose}
+            disabled={importing}
             className="h-7.5 px-3 rounded border text-[var(--jb-text-secondary)] hover:bg-[var(--jb-bg-hover)] cursor-pointer"
             style={{ borderColor: "var(--jb-border)" }}
           >
             取消
           </button>
           <button
-            disabled={chosen.length === 0}
-            onClick={() => onImport(chosen)}
+            disabled={!chosen.length || scanning || importing}
+            onClick={async () => {
+              setImporting(true);
+              try {
+                await onImport(chosen);
+              } finally {
+                setImporting(false);
+              }
+            }}
             className="h-7.5 px-3.5 rounded text-white font-medium cursor-pointer disabled:opacity-45"
             style={{ backgroundColor: "var(--jb-accent)" }}
           >
-            导入选中仓库 ({chosen.length})
+            {importing ? "正在导入…" : `导入选中仓库 (${chosen.length})`}
           </button>
         </div>
       </div>

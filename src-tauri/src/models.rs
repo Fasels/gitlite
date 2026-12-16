@@ -56,6 +56,7 @@ pub struct RepoSummary {
     pub untracked_count: usize,
     pub ahead: u32,
     pub behind: u32,
+    pub has_remote: bool,
     pub remote_url: Option<String>,
     pub local_user_name: Option<String>,
     pub local_user_email: Option<String>,
