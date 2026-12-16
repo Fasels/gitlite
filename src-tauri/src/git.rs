@@ -11,6 +11,9 @@ use std::process::Command;
 #[cfg(test)]
 mod tests;
 
+#[cfg(windows)]
+mod windows_logins;
+
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
@@ -198,16 +201,77 @@ fn read_gh_hosts_file() -> Vec<(String, String)> {
     parse_gh_hosts_yml(&content)
 }
 
-fn query_gh_user_email(host: &str, login: &str) -> Option<String> {
+struct Login {
+    host: String,
+    name: String,
+    provider: &'static str,
+    via_cli: bool,
+}
+
+impl Login {
+    fn usable_name(name: &str) -> bool {
+        let key = name.to_ascii_lowercase();
+        !key.is_empty()
+            && !key.chars().any(char::is_control)
+            && !matches!(
+                key.as_str(),
+                "personalaccesstoken" | "oauth2" | "x-access-token" | "token" | "git"
+            )
+            && !["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "glpat-"]
+                .iter()
+                .any(|prefix| key.starts_with(prefix))
+    }
+
+    fn matches_identity(&self, account: &DetectedGitAccount) -> bool {
+        if account.email.eq_ignore_ascii_case(&self.name) {
+            return true;
+        }
+        if account.login_host.is_some() {
+            return false;
+        }
+        let Some((local, domain)) = account.email.rsplit_once('@') else {
+            return false;
+        };
+        // Match an explicitly configured GitHub noreply address without inventing one.
+        if self.provider == "github"
+            && domain.eq_ignore_ascii_case(&format!("users.noreply.{}", self.host))
+        {
+            let login = local.rsplit('+').next().unwrap_or(local);
+            return login.eq_ignore_ascii_case(&self.name);
+        }
+        account.name.eq_ignore_ascii_case(&self.name)
+            && (domain.eq_ignore_ascii_case(&self.host)
+                || (self.host == "codeup.aliyun.com"
+                    && domain.to_ascii_lowercase().ends_with(".onaliyun.com")))
+    }
+}
+
+fn query_gh_user_email(host: &str, login: &str, via_cli: bool) -> Option<String> {
     use std::io::Read;
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
-    let mut cmd = Command::new("gh");
-    cmd.arg("api").arg("user");
-    if !host.eq_ignore_ascii_case("github.com") {
-        cmd.arg("--hostname").arg(host);
+    if login.len() > 39
+        || !login.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
     }
+    let mut cmd = if via_cli {
+        let mut gh = Command::new("gh");
+        gh.args(["api", &format!("users/{login}"), "--hostname", host]);
+        gh
+    } else {
+        // Git Credential Manager can be installed without gh. Query only the
+        // public GitHub endpoint, without using any stored login credentials.
+        if host != "github.com" {
+            return None;
+        }
+        let system = PathBuf::from(std::env::var_os("SystemRoot")?);
+        let mut curl = Command::new(system.join("System32").join("curl.exe"));
+        curl.args(["-q", "--fail", "--silent", "--max-time", "2"])
+            .arg(format!("https://api.github.com/users/{login}"));
+        curl
+    };
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -246,7 +310,7 @@ fn query_gh_user_email(host: &str, login: &str) -> Option<String> {
     }
 
     let v: serde_json::Value = serde_json::from_str(&buf).ok()?;
-    // gh returns the active profile, which may differ from the requested login.
+    // Never attach another user's public email to this login.
     if !v.get("login")?.as_str()?.eq_ignore_ascii_case(login) {
         return None;
     }
@@ -255,7 +319,7 @@ fn query_gh_user_email(host: &str, login: &str) -> Option<String> {
 }
 
 pub fn detect_git_accounts() -> Result<Vec<DetectedGitAccount>, String> {
-    // Only read explicit Git identities. Windows credentials are for transport.
+    // Read explicit Git identities first, before considering remote logins.
     let config = run_git(
         None,
         &[
@@ -305,29 +369,43 @@ pub fn detect_git_accounts() -> Result<Vec<DetectedGitAccount>, String> {
             email: email.to_string(),
             source: origin.to_string(),
             provider: Some(infer_provider_from_email(email).to_string()),
+            login_host: None,
         });
     }
 
-    // A login is not a commit identity. Only use an address returned by the
-    // matching profile; never construct one from a username, host or numeric ID.
-    for (host, login) in read_gh_hosts_file() {
-        if accounts.iter().any(|account| {
-            account.provider.as_deref() == Some("github")
-                && account.name.eq_ignore_ascii_case(&login)
-        }) {
+    let logins = read_gh_hosts_file().into_iter().map(|(host, name)| Login {
+        host: host.to_ascii_lowercase(),
+        name,
+        provider: "github",
+        via_cli: true,
+    });
+    #[cfg(windows)]
+    let logins = logins.chain(windows_logins::read());
+    let mut seen_login = std::collections::HashSet::new();
+    let started = std::time::Instant::now();
+    for login in logins {
+        if !Login::usable_name(&login.name)
+            || !seen_login.insert((login.host.clone(), login.name.to_ascii_lowercase()))
+            || accounts.iter().any(|account| login.matches_identity(account))
+        {
             continue;
         }
-        let Some(email) = query_gh_user_email(&host, &login) else {
-            continue;
+        let email = if login.provider == "github" && started.elapsed().as_secs() < 5 {
+            query_gh_user_email(&login.host, &login.name, login.via_cli).unwrap_or_default()
+        } else {
+            String::new()
         };
-        if seen_email.insert(email.to_ascii_lowercase()) {
-            accounts.push(DetectedGitAccount {
-                name: login,
-                email,
-                source: format!("GitHub CLI ({})", host),
-                provider: Some("github".to_string()),
-            });
+        if !email.is_empty() && !seen_email.insert(email.to_ascii_lowercase()) {
+            continue;
         }
+        let source = if login.via_cli { "GitHub CLI" } else { "Windows 凭据管理器" };
+        accounts.push(DetectedGitAccount {
+            name: login.name,
+            email,
+            source: format!("{} ({})", source, login.host),
+            provider: Some(login.provider.to_string()),
+            login_host: Some(login.host),
+        });
     }
     Ok(accounts)
 }

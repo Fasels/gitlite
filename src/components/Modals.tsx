@@ -235,7 +235,7 @@ interface DetectAccountsModalProps {
   existingEmails: Set<string>;
   loading: boolean;
   onClose: () => void;
-  onImport: (items: DetectedGitAccount[]) => void;
+  onImport: (items: DetectedGitAccount[]) => Promise<void>;
 }
 
 const DETECTED_PROVIDER_LABELS: Record<string, string> = {
@@ -246,8 +246,6 @@ const DETECTED_PROVIDER_LABELS: Record<string, string> = {
   custom: "Git",
 };
 
-const getDetectedKey = (d: DetectedGitAccount) => `${d.name}|${d.email}|${d.source}`;
-
 export const DetectAccountsModal: React.FC<DetectAccountsModalProps> = ({
   detected,
   existingEmails,
@@ -255,26 +253,39 @@ export const DetectAccountsModal: React.FC<DetectAccountsModalProps> = ({
   onClose,
   onImport,
 }) => {
-  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [selected, setSelected] = useState<Record<number, boolean>>({});
+  const [edits, setEdits] = useState<Record<number, string>>({});
+  const [importing, setImporting] = useState(false);
 
   useEffect(() => {
-    const init: Record<string, boolean> = {};
-    for (const d of detected) {
-      if (!existingEmails.has(d.email.toLowerCase())) {
-        init[getDetectedKey(d)] = true;
-      }
-    }
-    setSelected(init);
-  }, [detected, existingEmails]);
+    setSelected({});
+    setEdits({});
+  }, [detected]);
 
-  const selectedItems = detected.filter((d) => selected[getDetectedKey(d)]);
+  // The backend lists configured identities first. Reserve their emails even
+  // when unchecked so a login cannot replace a configured commit identity.
+  const seen = new Set<string>();
+  const rows = detected.map((item, index) => {
+    const value = edits[index] ?? item.email;
+    const email = value.trim();
+    const key = email.toLowerCase();
+    let reason = "";
+    if (!email) reason = "待补充邮箱";
+    else if (!/^[^\s@]+@[^\s@]+$/.test(email)) reason = "邮箱格式不正确";
+    else if (existingEmails.has(key)) reason = "已存在";
+    else if (seen.has(key)) reason = "邮箱重复";
+    else seen.add(key);
+    const checked = !reason && (selected[index] ?? !item.loginHost);
+    return { item, value, email, reason, checked };
+  });
+  const selectedItems = rows.filter((row) => row.checked)
+    .map(({ item, email }) => ({ ...item, email }));
 
   return (
     <ModalShell title="自动检测本机 Git 账号" onClose={onClose} widthClass="w-[520px]">
       <div className="space-y-3 text-[12px]">
         <p className="text-[var(--jb-text-secondary)]">
-          可导入 Git 配置中的提交身份和 GitHub CLI 查到的公开邮箱。
-          请核对提交姓名和邮箱。Windows 登录凭据不会被导入。
+          Git 配置中的提交身份优先。远程登录名仅供参考，请确认或补充提交邮箱后手动勾选。
         </p>
 
         {loading ? (
@@ -287,53 +298,62 @@ export const DetectAccountsModal: React.FC<DetectAccountsModalProps> = ({
             未找到可导入的邮箱。请关闭此窗口，选择「新建 Git 账号」手动填写提交身份。
           </div>
         ) : (
-          <div className="max-h-72 overflow-y-auto space-y-1.5">
-            {detected.map((item) => {
-              const itemKey = getDetectedKey(item);
-              const exists = existingEmails.has(item.email.toLowerCase());
-              const checked = !!selected[itemKey];
-              const providerLabel =
-                DETECTED_PROVIDER_LABELS[(item.provider ?? "custom").toLowerCase()] ?? "Git";
+          <div className="max-h-[50vh] overflow-y-auto space-y-1.5">
+            {rows.map(({ item, value, reason, checked }, index) => {
+              const isLogin = !!item.loginHost;
+              const groupStart = index === 0 || isLogin !== !!detected[index - 1].loginHost;
+              const providerLabel = item.loginHost === "codeup.aliyun.com"
+                ? "阿里云 Codeup"
+                : DETECTED_PROVIDER_LABELS[(item.provider ?? "custom").toLowerCase()] ?? "Git";
               return (
-                <label
-                  key={itemKey}
-                  className={`flex items-center gap-2.5 p-2 rounded border transition-colors ${
-                    exists
-                      ? "opacity-60 cursor-default border-[var(--jb-border-subtle)]"
-                      : "cursor-pointer hover:bg-[var(--jb-bg-hover)] border-[var(--jb-border)]"
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    disabled={exists}
-                    checked={checked}
-                    onChange={(e) =>
-                      setSelected((prev) => ({ ...prev, [itemKey]: e.target.checked }))
-                    }
-                    className="accent-[#3574F0]"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-medium text-[var(--jb-text-primary)]">
-                        {item.name}
-                      </span>
-                      <span className="text-[10px] px-1.5 rounded bg-[var(--jb-bg-badge)] text-[var(--jb-text-secondary)]">
+                <React.Fragment key={index}>
+                  {groupStart && (
+                    <h3 className="font-medium pt-1 text-[var(--jb-text-secondary)]">
+                      {isLogin ? "远程登录（可选）" : "Git 提交身份"}
+                    </h3>
+                  )}
+                  <div className="p-2 rounded border border-[var(--jb-border)]">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        disabled={!!reason || importing}
+                        checked={checked}
+                        onChange={(e) => setSelected({ ...selected, [index]: e.target.checked })}
+                        className="accent-[#3574F0]"
+                      />
+                      <span className="font-medium truncate">{item.name}</span>
+                      <span className="text-[10px] px-1.5 rounded bg-[var(--jb-bg-badge)]">
                         {providerLabel}
                       </span>
-                      {exists && (
-                        <span className="text-[10px] px-1.5 rounded bg-[var(--jb-bg-badge)] text-[var(--jb-text-muted)]">
-                          已存在
+                      {reason && (
+                        <span className="ml-auto text-[11px] text-[var(--jb-text-secondary)]">
+                          {reason}
                         </span>
                       )}
-                    </div>
-                    <div className="font-mono-jb text-[11px] text-[var(--jb-text-secondary)] truncate">
-                      {item.email}
-                    </div>
-                    <div className="font-mono-jb text-[10px] text-[var(--jb-text-muted)] truncate">
-                      来源: {item.source}
+                    </label>
+                    <div className="pl-5 mt-1 space-y-1">
+                      {isLogin ? (
+                        <input
+                          type="email"
+                          aria-label={`${item.name} 的提交邮箱`}
+                          placeholder="填写提交邮箱后勾选"
+                          disabled={importing}
+                          value={value}
+                          onChange={(e) => {
+                            setEdits({ ...edits, [index]: e.target.value });
+                            setSelected({ ...selected, [index]: false });
+                          }}
+                          className="w-full h-7 px-2 rounded border border-[var(--jb-border)] bg-[var(--jb-bg-input)]"
+                        />
+                      ) : (
+                        <div className="font-mono-jb text-[11px] truncate">{item.email}</div>
+                      )}
+                      <div className="text-[10px] text-[var(--jb-text-muted)] truncate" title={item.source}>
+                        {item.source}
+                      </div>
                     </div>
                   </div>
-                </label>
+                </React.Fragment>
               );
             })}
           </div>
@@ -348,8 +368,15 @@ export const DetectAccountsModal: React.FC<DetectAccountsModalProps> = ({
             关闭
           </button>
           <button
-            disabled={loading || selectedItems.length === 0}
-            onClick={() => onImport(selectedItems)}
+            disabled={loading || importing || selectedItems.length === 0}
+            onClick={async () => {
+              setImporting(true);
+              try {
+                await onImport(selectedItems);
+              } finally {
+                setImporting(false);
+              }
+            }}
             className="h-7.5 px-3.5 rounded text-white font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
             style={{ backgroundColor: "var(--jb-accent)" }}
           >

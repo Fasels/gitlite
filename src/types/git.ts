@@ -29,6 +29,7 @@ export interface DetectedGitAccount {
   email: string;
   source: string;
   provider?: AccountProvider | string | null;
+  loginHost?: string | null;
 }
 
 export interface RepoSummary {

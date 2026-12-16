@@ -37,6 +37,7 @@ pub struct DetectedGitAccount {
     pub email: String,
     pub source: String,
     pub provider: Option<String>,
+    pub login_host: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
