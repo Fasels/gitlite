@@ -273,9 +273,8 @@ export const DetectAccountsModal: React.FC<DetectAccountsModalProps> = ({
     <ModalShell title="自动检测本机 Git 账号" onClose={onClose} widthClass="w-[520px]">
       <div className="space-y-3 text-[12px]">
         <p className="text-[var(--jb-text-secondary)]">
-          自动扫描本机 <span className="font-mono-jb">.gitconfig</span>、
-          <span className="font-mono-jb">GitHub CLI (gh)</span> 与{" "}
-          <span className="font-mono-jb">Windows 凭据管理器</span> 发现的账号：
+          可导入 Git 配置中的提交身份和 GitHub CLI 查到的公开邮箱。
+          请核对提交姓名和邮箱。Windows 登录凭据不会被导入。
         </p>
 
         {loading ? (
@@ -285,7 +284,7 @@ export const DetectAccountsModal: React.FC<DetectAccountsModalProps> = ({
           </div>
         ) : detected.length === 0 ? (
           <div className="py-8 text-center text-[var(--jb-text-muted)]">
-            未在本机 Git 配置或系统凭据中检测到账号，请手动新建账号。
+            未找到可导入的邮箱。请关闭此窗口，选择「新建 Git 账号」手动填写提交身份。
           </div>
         ) : (
           <div className="max-h-72 overflow-y-auto space-y-1.5">
@@ -349,7 +348,7 @@ export const DetectAccountsModal: React.FC<DetectAccountsModalProps> = ({
             关闭
           </button>
           <button
-            disabled={selectedItems.length === 0}
+            disabled={loading || selectedItems.length === 0}
             onClick={() => onImport(selectedItems)}
             className="h-7.5 px-3.5 rounded text-white font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
             style={{ backgroundColor: "var(--jb-accent)" }}

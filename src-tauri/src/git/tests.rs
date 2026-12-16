@@ -176,7 +176,7 @@ fn sync_clears_managed_keys_and_preserves_custom_commands() {
 }
 
 #[test]
-fn parses_gh_hosts_and_windows_credentials() {
+fn parses_gh_hosts() {
     let hosts = "\
 github.com:
     git_protocol: https
@@ -197,21 +197,4 @@ enterprise.github.local:
             ("enterprise.github.local".to_string(), "CorpDev".to_string()),
         ]
     );
-
-    let (host, provider, source, user) =
-        parse_credential_target("git:https://github.com", "Fasels").unwrap();
-    assert_eq!(host, "github.com");
-    assert_eq!(provider, "github");
-    assert!(source.contains("git:https://github.com"));
-    assert_eq!(user, "Fasels");
-
-    let (host2, provider2, _, user2) =
-        parse_credential_target("LegacyGeneric:target=git:https://git.openserver.cn:8089", "dev@example.com").unwrap();
-    assert_eq!(host2, "git.openserver.cn:8089");
-    assert_eq!(provider2, "custom");
-    assert_eq!(user2, "dev@example.com");
-
-    assert!(parse_credential_target("gh:github.com:", "").is_none());
-    assert!(parse_credential_target("git:https://github.com", "PersonalAccessToken").is_none());
-    assert!(parse_credential_target("MicrosoftAccount:target=SSO", "a@b.com").is_none());
 }

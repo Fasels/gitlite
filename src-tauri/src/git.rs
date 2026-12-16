@@ -83,29 +83,6 @@ pub fn require_root(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn infer_provider_from_host(host: &str) -> &'static str {
-    let lower = host
-        .split(':')
-        .next()
-        .unwrap_or(host)
-        .trim()
-        .to_ascii_lowercase();
-    if lower == "github.com" || lower.ends_with(".github.com") || lower.contains("github") {
-        "github"
-    } else if lower == "gitlab.com" || lower.ends_with(".gitlab.com") || lower.contains("gitlab") {
-        "gitlab"
-    } else if lower == "gitee.com" || lower.ends_with(".gitee.com") || lower.contains("gitee") {
-        "gitee"
-    } else if lower == "bitbucket.org"
-        || lower.ends_with(".bitbucket.org")
-        || lower.contains("bitbucket")
-    {
-        "bitbucket"
-    } else {
-        "custom"
-    }
-}
-
 fn infer_provider_from_email(email: &str) -> &'static str {
     let lower = email.to_ascii_lowercase();
     if lower.contains("github") {
@@ -118,19 +95,6 @@ fn infer_provider_from_email(email: &str) -> &'static str {
         "bitbucket"
     } else {
         "custom"
-    }
-}
-
-fn fallback_email_for_host(login: &str, host: &str, provider: &str) -> String {
-    if login.contains('@') {
-        return login.to_string();
-    }
-    let clean_host = host.split(':').next().unwrap_or(host).trim();
-    match provider {
-        "github" => format!("{}@users.noreply.{}", login, clean_host),
-        "gitee" => format!("{}@users.noreply.gitee.com", login),
-        "gitlab" => format!("{}@users.noreply.gitlab.com", login),
-        _ => format!("{}@{}", login, clean_host),
     }
 }
 
@@ -282,266 +246,89 @@ fn query_gh_user_email(host: &str, login: &str) -> Option<String> {
     }
 
     let v: serde_json::Value = serde_json::from_str(&buf).ok()?;
-    let api_login = v.get("login")?.as_str()?;
-    if !api_login.eq_ignore_ascii_case(login) {
+    // gh returns the active profile, which may differ from the requested login.
+    if !v.get("login")?.as_str()?.eq_ignore_ascii_case(login) {
         return None;
     }
-    if let Some(email) = v
-        .get("email")
-        .and_then(|e| e.as_str())
-        .map(str::trim)
-        .filter(|e| !e.is_empty())
-    {
-        return Some(email.to_string());
-    }
-    if let Some(id) = v.get("id").and_then(|i| i.as_u64()) {
-        let clean_host = host.split(':').next().unwrap_or(host).trim();
-        return Some(format!("{}+{}@users.noreply.{}", id, api_login, clean_host));
-    }
-    None
-}
-
-fn parse_credential_target(target: &str, user_name: &str) -> Option<(String, String, String, String)> {
-    let clean_target = target
-        .trim()
-        .strip_prefix("LegacyGeneric:target=")
-        .unwrap_or(target.trim());
-
-    let (host, raw_user, provider) = if let Some(rest) = clean_target
-        .strip_prefix("git:https://")
-        .or_else(|| clean_target.strip_prefix("git:http://"))
-    {
-        let host = rest.split('/').next().unwrap_or("").trim();
-        (host.to_string(), user_name.trim().to_string(), infer_provider_from_host(host).to_string())
-    } else if let Some(rest) = clean_target.strip_prefix("gh:") {
-        let mut parts = rest.splitn(2, ':');
-        let host = parts.next().unwrap_or("").trim();
-        let target_user = parts.next().unwrap_or("").trim();
-        let effective_user = if !user_name.trim().is_empty() {
-            user_name.trim()
-        } else {
-            target_user
-        };
-        let provider = if infer_provider_from_host(host) == "custom" {
-            "github"
-        } else {
-            infer_provider_from_host(host)
-        };
-        (host.to_string(), effective_user.to_string(), provider.to_string())
-    } else {
-        return None;
-    };
-
-    if host.is_empty() || raw_user.is_empty() {
-        return None;
-    }
-
-    let lower_user = raw_user.to_ascii_lowercase();
-    if matches!(
-        lower_user.as_str(),
-        "personalaccesstoken" | "oauth2" | "x-access-token" | "token" | "git"
-    ) {
-        return None;
-    }
-
-    Some((
-        host,
-        provider,
-        format!("Windows 凭据管理器 ({})", clean_target),
-        raw_user,
-    ))
-}
-
-#[cfg(target_os = "windows")]
-fn read_windows_git_credentials() -> Vec<(String, String)> {
-    use std::ffi::OsString;
-    use std::os::windows::ffi::OsStringExt;
-
-    #[repr(C)]
-    struct CredW {
-        flags: u32,
-        cred_type: u32,
-        target_name: *const u16,
-        comment: *const u16,
-        last_written: [u32; 2],
-        credential_blob_size: u32,
-        credential_blob: *const u8,
-        persist: u32,
-        attribute_count: u32,
-        attributes: *const std::ffi::c_void,
-        target_alias: *const u16,
-        user_name: *const u16,
-    }
-
-    #[link(name = "advapi32")]
-    extern "system" {
-        fn CredEnumerateW(
-            filter: *const u16,
-            flags: u32,
-            count: *mut u32,
-            credentials: *mut *mut *mut CredW,
-        ) -> i32;
-        fn CredFree(buffer: *mut std::ffi::c_void);
-    }
-
-    unsafe fn wide_to_string(ptr: *const u16) -> Option<String> {
-        if ptr.is_null() {
-            return None;
-        }
-        let mut len = 0usize;
-        while len < 4096 && *ptr.add(len) != 0 {
-            len += 1;
-        }
-        let slice = std::slice::from_raw_parts(ptr, len);
-        let s = OsString::from_wide(slice).to_string_lossy().trim().to_string();
-        if s.is_empty() {
-            None
-        } else {
-            Some(s)
-        }
-    }
-
-    let mut count: u32 = 0;
-    let mut creds: *mut *mut CredW = std::ptr::null_mut();
-    let ok = unsafe { CredEnumerateW(std::ptr::null(), 0, &mut count, &mut creds) };
-    if ok == 0 || creds.is_null() {
-        return Vec::new();
-    }
-
-    let mut entries = Vec::new();
-    unsafe {
-        let slice = std::slice::from_raw_parts(creds, count as usize);
-        for &cred_ptr in slice {
-            if cred_ptr.is_null() {
-                continue;
-            }
-            let target = wide_to_string((*cred_ptr).target_name).unwrap_or_default();
-            let user = wide_to_string((*cred_ptr).user_name).unwrap_or_default();
-            if !target.is_empty() {
-                entries.push((target, user));
-            }
-        }
-        CredFree(creds as *mut std::ffi::c_void);
-    }
-    entries
-}
-
-#[cfg(not(target_os = "windows"))]
-fn read_windows_git_credentials() -> Vec<(String, String)> {
-    Vec::new()
+    let email = v.get("email")?.as_str()?.trim();
+    (!email.is_empty()).then(|| email.to_string())
 }
 
 pub fn detect_git_accounts() -> Result<Vec<DetectedGitAccount>, String> {
-    let mut accounts = Vec::new();
-    let mut seen_email = std::collections::HashSet::new();
-    let mut seen_provider_login = std::collections::HashSet::new();
+    // Only read explicit Git identities. Windows credentials are for transport.
+    let config = run_git(
+        None,
+        &[
+            "config",
+            "--includes",
+            "--null",
+            "--show-origin",
+            "--get-regexp",
+            r"^user\.(name|email)$",
+        ],
+    )?;
+    // git config exits with 1 and no diagnostic when no keys match.
+    if !config.success && !config.stderr.trim().is_empty() {
+        return Err(config.stderr);
+    }
 
-    // 1. Git config (--list --show-origin --includes)
-    if let Ok(res) = run_git(None, &["config", "--list", "--show-origin", "--includes"]) {
-        if res.success {
-            let mut by_origin: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
-            for line in res.stdout.lines() {
-                let mut parts = line.splitn(2, '\t');
-                let origin = match parts.next() {
-                    Some(o) => o.trim().trim_start_matches("file:").to_string(),
-                    None => continue,
-                };
-                let kv = match parts.next() {
-                    Some(v) => v,
-                    None => continue,
-                };
-                if let Some((key, value)) = kv.split_once('=') {
-                    let entry = by_origin.entry(origin).or_insert((None, None));
-                    match key.trim() {
-                        "user.name" => entry.0 = Some(value.trim().to_string()),
-                        "user.email" => entry.1 = Some(value.trim().to_string()),
-                        _ => {}
-                    }
-                }
-            }
-
-            for (origin, (name_opt, email_opt)) in by_origin {
-                if let Some(email) = email_opt {
-                    if email.is_empty() {
-                        continue;
-                    }
-                    let name = name_opt
-                        .filter(|n| !n.is_empty())
-                        .unwrap_or_else(|| email.split('@').next().unwrap_or("Git User").to_string());
-                    let provider = infer_provider_from_email(&email);
-                    if seen_email.insert(email.to_ascii_lowercase()) {
-                        seen_provider_login
-                            .insert((provider.to_string(), name.to_ascii_lowercase()));
-                        accounts.push(DetectedGitAccount {
-                            name,
-                            email,
-                            source: origin,
-                            provider: Some(provider.to_string()),
-                        });
-                    }
-                }
-            }
+    // With --null --show-origin --get-regexp, each pair is origin\0key\nvalue\0.
+    let mut by_origin: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+    let mut fields = config.stdout.split_terminator('\0');
+    while let (Some(origin), Some(entry)) = (fields.next(), fields.next()) {
+        let Some((key, value)) = entry.split_once('\n') else {
+            continue;
+        };
+        let identity = by_origin
+            .entry(origin.trim_start_matches("file:"))
+            .or_default();
+        match key {
+            "user.name" => identity.0 = value.trim(),
+            "user.email" => identity.1 = value.trim(),
+            _ => continue,
         }
     }
 
-    // 2. GitHub CLI (hosts.yml + fast optional `gh api user` lookup)
-    for (host, login) in read_gh_hosts_file() {
-        let provider = if infer_provider_from_host(&host) == "custom" {
-            "github"
-        } else {
-            infer_provider_from_host(&host)
-        };
-        if !seen_provider_login.insert((provider.to_string(), login.to_ascii_lowercase())) {
+    let mut accounts = Vec::new();
+    let mut seen_email = std::collections::HashSet::new();
+    for (origin, (name, email)) in by_origin {
+        if email.is_empty() || !seen_email.insert(email.to_ascii_lowercase()) {
             continue;
         }
-        let email = query_gh_user_email(&host, &login)
-            .unwrap_or_else(|| fallback_email_for_host(&login, &host, provider));
+        let name = if name.is_empty() {
+            email.split('@').next().unwrap_or_default()
+        } else {
+            name
+        };
+        accounts.push(DetectedGitAccount {
+            name: name.to_string(),
+            email: email.to_string(),
+            source: origin.to_string(),
+            provider: Some(infer_provider_from_email(email).to_string()),
+        });
+    }
+
+    // A login is not a commit identity. Only use an address returned by the
+    // matching profile; never construct one from a username, host or numeric ID.
+    for (host, login) in read_gh_hosts_file() {
+        if accounts.iter().any(|account| {
+            account.provider.as_deref() == Some("github")
+                && account.name.eq_ignore_ascii_case(&login)
+        }) {
+            continue;
+        }
+        let Some(email) = query_gh_user_email(&host, &login) else {
+            continue;
+        };
         if seen_email.insert(email.to_ascii_lowercase()) {
             accounts.push(DetectedGitAccount {
                 name: login,
                 email,
                 source: format!("GitHub CLI ({})", host),
-                provider: Some(provider.to_string()),
+                provider: Some("github".to_string()),
             });
         }
     }
-
-    // 3. Windows Credential Manager (git:https://... and gh:...)
-    for (target, user_name) in read_windows_git_credentials() {
-        let Some((host, provider, source, raw_user)) = parse_credential_target(&target, &user_name)
-        else {
-            continue;
-        };
-
-        let (name, email) = if raw_user.contains('@') {
-            let derived_name = raw_user
-                .split('@')
-                .next()
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&raw_user)
-                .to_string();
-            (derived_name, raw_user.clone())
-        } else {
-            (
-                raw_user.clone(),
-                fallback_email_for_host(&raw_user, &host, &provider),
-            )
-        };
-
-        let login_key = (provider.clone(), raw_user.to_ascii_lowercase());
-        if !seen_provider_login.insert(login_key) {
-            continue;
-        }
-        if seen_email.insert(email.to_ascii_lowercase()) {
-            accounts.push(DetectedGitAccount {
-                name,
-                email,
-                source,
-                provider: Some(provider),
-            });
-        }
-    }
-
     Ok(accounts)
 }
 

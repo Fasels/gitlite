@@ -139,6 +139,11 @@ export function App() {
     [store.accounts, selectedAccountId]
   );
 
+  const existingEmails = useMemo(
+    () => new Set(store.accounts.map((account) => account.email.trim().toLowerCase())),
+    [store.accounts]
+  );
+
   const activeRepo = useMemo(
     () => store.repos.find((r) => r.id === selectedRepoId && r.accountId === selectedAccountId) ?? null,
     [store.repos, selectedRepoId, selectedAccountId]
@@ -495,6 +500,7 @@ export function App() {
       "已设置全局 Git 身份 " + acc.name, null);
 
   const handleOpenDetectAccounts = async () => {
+    setDetectedAccounts([]);
     setDetectModalOpen(true);
     setLoadingDetect(true);
     try {
@@ -1022,7 +1028,7 @@ export function App() {
       {detectModalOpen && (
         <DetectAccountsModal
           detected={detectedAccounts}
-          existingEmails={new Set(store.accounts.map((a) => a.email.toLowerCase()))}
+          existingEmails={existingEmails}
           loading={loadingDetect}
           onClose={() => setDetectModalOpen(false)}
           onImport={handleImportDetectedAccounts}
