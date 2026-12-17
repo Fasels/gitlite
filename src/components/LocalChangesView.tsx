@@ -454,7 +454,7 @@ export const LocalChangesView: React.FC<LocalChangesViewProps> = ({
                   borderColor: "var(--jb-ref-head-border)",
                   color: "var(--jb-ref-head-text)",
                 }}
-                title={`一键同步为所属账号 ${activeAccount?.name} <${activeAccount?.email}>`}
+                title={`一键同步为所属账号 ${activeAccount?.name}${activeAccount?.email ? ` <${activeAccount.email}>` : ""}`}
               >
                 <AlertTriangle size={10} />
                 同步账号

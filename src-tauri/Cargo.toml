@@ -1,6 +1,6 @@
 [package]
 name = "gitlite"
-version = "0.1.0"
+version = "0.1.1"
 description = "GitLite - JetBrains-style lightweight Git visualization tool"
 authors = ["GitLite"]
 edition = "2021"

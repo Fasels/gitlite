@@ -1,7 +1,7 @@
 {
   "name": "gitlite",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "JetBrains-style lightweight Git visualization tool built with Tauri",
   "type": "module",
   "scripts": {

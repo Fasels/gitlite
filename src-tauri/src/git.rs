@@ -1,7 +1,8 @@
 use crate::models::{
-    BranchInfo, BranchesAndTags, ChangedFile, CommitDetail, CommitLogPage, CommitNode, CommitRef,
-    DetectedGitAccount, DiffHunk, DiffLine, FileDiff, GitCommandResult, RepoSummary, ScannedRepo,
-    TagInfo, WorkingFile, WorkingTreeStatus,
+    AccountSource, BranchInfo, BranchesAndTags, ChangedFile, CommitDetail, CommitLogPage, CommitNode,
+    CommitRef, DetectedGitAccount, DiffHunk, DiffLine, DirectoryAccountScanResult,
+    DirectoryScannedAccount, FileDiff, GitCommandResult, RepoSummary, ScannedRepo, TagInfo,
+    WorkingFile, WorkingTreeStatus,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -98,6 +99,51 @@ fn infer_provider_from_email(email: &str) -> &'static str {
         "bitbucket"
     } else {
         "custom"
+    }
+}
+
+fn extract_remote_host(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("://") {
+        return tauri::Url::parse(trimmed)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()));
+    }
+    // SCP-like syntax: [user@]host:path (exclude Windows drive paths like C:\repo)
+    let (left, _) = trimmed.split_once(':')?;
+    let host = left.rsplit_once('@').map(|(_, h)| h).unwrap_or(left).trim();
+    if host.len() <= 1 || host.contains('/') || host.contains('\\') {
+        return None;
+    }
+    Some(host.to_ascii_lowercase())
+}
+
+fn infer_provider_from_remote_url(url: &str) -> Option<&'static str> {
+    let host = extract_remote_host(url)?;
+    if host == "github.com" || host.ends_with(".github.com") || host.contains("github") {
+        Some("github")
+    } else if host == "gitlab.com" || host.ends_with(".gitlab.com") || host.contains("gitlab") {
+        Some("gitlab")
+    } else if host == "gitee.com" || host.ends_with(".gitee.com") || host.contains("gitee") {
+        Some("gitee")
+    } else if host == "bitbucket.org" || host.ends_with(".bitbucket.org") || host.contains("bitbucket")
+    {
+        Some("bitbucket")
+    } else {
+        None
+    }
+}
+
+fn resolve_config_origin(base_dir: &Path, raw_origin: &str) -> String {
+    let stripped = raw_origin.trim_start_matches("file:");
+    let p = Path::new(stripped);
+    if p.is_relative() {
+        base_dir.join(p).to_string_lossy().replace('\\', "/")
+    } else {
+        stripped.replace('\\', "/")
     }
 }
 
@@ -355,8 +401,13 @@ pub fn detect_git_accounts() -> Result<Vec<DetectedGitAccount>, String> {
 
     let mut accounts = Vec::new();
     let mut seen_email = std::collections::HashSet::new();
+    let mut seen_name = std::collections::HashSet::new();
     for (origin, (name, email)) in by_origin {
-        if email.is_empty() || !seen_email.insert(email.to_ascii_lowercase()) {
+        if email.is_empty() {
+            if name.is_empty() || !seen_name.insert(name.to_ascii_lowercase()) {
+                continue;
+            }
+        } else if !seen_email.insert(email.to_ascii_lowercase()) {
             continue;
         }
         let name = if name.is_empty() {
@@ -367,6 +418,7 @@ pub fn detect_git_accounts() -> Result<Vec<DetectedGitAccount>, String> {
         accounts.push(DetectedGitAccount {
             name: name.to_string(),
             email: email.to_string(),
+            source_kind: AccountSource::GitConfig,
             source: origin.to_string(),
             provider: Some(infer_provider_from_email(email).to_string()),
             login_host: None,
@@ -398,16 +450,323 @@ pub fn detect_git_accounts() -> Result<Vec<DetectedGitAccount>, String> {
         if !email.is_empty() && !seen_email.insert(email.to_ascii_lowercase()) {
             continue;
         }
-        let source = if login.via_cli { "GitHub CLI" } else { "Windows 凭据管理器" };
+        let (source_kind, source) = if login.via_cli {
+            (AccountSource::GithubCli, "GitHub CLI")
+        } else {
+            (AccountSource::WindowsCredentials, "Windows 凭据管理器")
+        };
         accounts.push(DetectedGitAccount {
             name: login.name,
             email,
+            source_kind,
             source: format!("{} ({})", source, login.host),
             provider: Some(login.provider.to_string()),
             login_host: Some(login.host),
         });
     }
     Ok(accounts)
+}
+
+pub fn scan_git_accounts_in_dir(
+    root_dir: &str,
+    max_depth: usize,
+) -> Result<DirectoryAccountScanResult, String> {
+    let root = PathBuf::from(root_dir);
+    if !root.exists() || !root.is_dir() {
+        return Err(format!("目录不存在: {}", root_dir));
+    }
+
+    let mut repo_roots = Vec::new();
+    scan_repo_roots_recursive(&root, 0, max_depth.min(5), &mut repo_roots);
+    if repo_roots.is_empty() {
+        if let Ok(top) = repo_root(root_dir) {
+            repo_roots.push(PathBuf::from(top));
+        }
+    }
+
+    struct AggregatedAccount {
+        name: String,
+        email: String,
+        provider: String,
+        ssh_key_path: Option<String>,
+        sources: Vec<String>,
+        repos: Vec<ScannedRepo>,
+    }
+
+    let mut accounts: Vec<AggregatedAccount> = Vec::new();
+    let mut index_by_key: HashMap<String, usize> = HashMap::new();
+
+    let mut upsert_entry = |name: String,
+                            email: String,
+                            provider: &str,
+                            ssh_key_path: Option<String>,
+                            source: String,
+                            repo: Option<ScannedRepo>| {
+        let key = if !email.is_empty() {
+            format!("email:{}", email.to_ascii_lowercase())
+        } else {
+            format!("name:{}", name.to_ascii_lowercase())
+        };
+
+        if let Some(&idx) = index_by_key.get(&key) {
+            let entry = &mut accounts[idx];
+            if entry.provider == "custom" && provider != "custom" {
+                entry.provider = provider.to_string();
+            }
+            if entry.ssh_key_path.is_none() && ssh_key_path.is_some() {
+                entry.ssh_key_path = ssh_key_path;
+            }
+            if !source.is_empty() && !entry.sources.iter().any(|s| s == &source) {
+                entry.sources.push(source);
+            }
+            if let Some(r) = repo {
+                entry.repos.push(r);
+            }
+        } else {
+            let idx = accounts.len();
+            index_by_key.insert(key, idx);
+            accounts.push(AggregatedAccount {
+                name,
+                email,
+                provider: provider.to_string(),
+                ssh_key_path,
+                sources: if source.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![source]
+                },
+                repos: repo.into_iter().collect(),
+            });
+        }
+    };
+
+    for repo_dir in &repo_roots {
+        let path_str = repo_dir.to_string_lossy().to_string();
+        let Ok(config) = run_git(
+            Some(&path_str),
+            &[
+                "config",
+                "--includes",
+                "--null",
+                "--show-origin",
+                "--get-regexp",
+                r"^user\.(name|email)$",
+            ],
+        ) else {
+            continue;
+        };
+        if !config.success && !config.stderr.trim().is_empty() {
+            continue;
+        }
+
+        let mut name = String::new();
+        let mut name_origin = String::new();
+        let mut email = String::new();
+        let mut email_origin = String::new();
+
+        let mut fields = config.stdout.split_terminator('\0');
+        while let (Some(origin), Some(entry)) = (fields.next(), fields.next()) {
+            let Some((key, value)) = entry.split_once('\n') else {
+                continue;
+            };
+            let trimmed = value.trim();
+            match key {
+                "user.name" => {
+                    name = trimmed.to_string();
+                    name_origin = resolve_config_origin(repo_dir, origin);
+                }
+                "user.email" => {
+                    email = trimmed.to_string();
+                    email_origin = resolve_config_origin(repo_dir, origin);
+                }
+                _ => continue,
+            }
+        }
+
+        if name.is_empty() && email.is_empty() {
+            continue;
+        }
+        if name.is_empty() {
+            name = email.split('@').next().unwrap_or_default().to_string();
+        }
+
+        let config_source = if !email_origin.is_empty() {
+            email_origin
+        } else {
+            name_origin
+        };
+
+        let remote_url = run_git(Some(&path_str), &["config", "--get", "remote.origin.url"])
+            .ok()
+            .filter(|r| r.success && !r.stdout.trim().is_empty())
+            .map(|r| r.stdout.trim().to_string())
+            .or_else(|| {
+                run_git(
+                    Some(&path_str),
+                    &["config", "--get-regexp", r"^remote\..*\.url$"],
+                )
+                .ok()
+                .filter(|r| r.success)
+                .and_then(|r| {
+                    r.stdout
+                        .lines()
+                        .find_map(|line| line.split_once(' ').map(|(_, u)| u.trim().to_string()))
+                        .filter(|u| !u.is_empty())
+                })
+            });
+
+        let provider = remote_url
+            .as_deref()
+            .and_then(infer_provider_from_remote_url)
+            .unwrap_or_else(|| infer_provider_from_email(&email));
+
+        let ssh_key_path = run_git(
+            Some(&path_str),
+            &["config", "--includes", "--get", "core.sshCommand"],
+        )
+        .ok()
+        .filter(|r| r.success)
+        .and_then(|r| managed_key(r.stdout.trim_end_matches(['\n', '\r'])));
+
+        let repo_name = repo_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| path_str.clone());
+        let current_branch = get_current_branch_name(&path_str).0;
+        let scanned_repo = ScannedRepo {
+            name: repo_name,
+            path: path_str,
+            remote_url,
+            user_email: (!email.is_empty()).then(|| email.clone()),
+            current_branch,
+        };
+
+        upsert_entry(
+            name,
+            email,
+            provider,
+            ssh_key_path,
+            config_source,
+            Some(scanned_repo),
+        );
+    }
+
+    // Also inspect a standalone .gitconfig file directly in the chosen directory, if present.
+    let dot_gitconfig = root.join(".gitconfig");
+    if dot_gitconfig.is_file() {
+        let cfg_path = dot_gitconfig.to_string_lossy().to_string();
+        if let Ok(config) = run_git(
+            None,
+            &[
+                "config",
+                "--file",
+                &cfg_path,
+                "--includes",
+                "--null",
+                "--show-origin",
+                "--get-regexp",
+                r"^user\.(name|email)$",
+            ],
+        ) {
+            if config.success || config.stderr.trim().is_empty() {
+                let mut by_origin: BTreeMap<String, (String, String)> = BTreeMap::new();
+                let mut fields = config.stdout.split_terminator('\0');
+                while let (Some(origin), Some(entry)) = (fields.next(), fields.next()) {
+                    let Some((key, value)) = entry.split_once('\n') else {
+                        continue;
+                    };
+                    let resolved = resolve_config_origin(&root, origin);
+                    let identity = by_origin.entry(resolved).or_default();
+                    match key {
+                        "user.name" => identity.0 = value.trim().to_string(),
+                        "user.email" => identity.1 = value.trim().to_string(),
+                        _ => continue,
+                    }
+                }
+                for (origin, (mut name, email)) in by_origin {
+                    if name.is_empty() && email.is_empty() {
+                        continue;
+                    }
+                    if name.is_empty() {
+                        name = email.split('@').next().unwrap_or_default().to_string();
+                    }
+                    let provider = infer_provider_from_email(&email);
+                    upsert_entry(name, email, provider, None, origin, None);
+                }
+            }
+        }
+    }
+
+    let mut result_accounts: Vec<DirectoryScannedAccount> = accounts
+        .into_iter()
+        .map(|mut acc| {
+            acc.repos
+                .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            let config_source = match acc.sources.len() {
+                0 => String::new(),
+                1 => acc.sources.remove(0),
+                n => format!("{} 等 {} 处配置", acc.sources[0], n),
+            };
+            DirectoryScannedAccount {
+                name: acc.name,
+                email: acc.email,
+                provider: acc.provider,
+                ssh_key_path: acc.ssh_key_path,
+                config_source,
+                repos: acc.repos,
+            }
+        })
+        .collect();
+
+    result_accounts.sort_by(|a, b| {
+        b.repos
+            .len()
+            .cmp(&a.repos.len())
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.email.to_lowercase().cmp(&b.email.to_lowercase()))
+    });
+
+    Ok(DirectoryAccountScanResult {
+        scanned_repo_count: repo_roots.len(),
+        accounts: result_accounts,
+    })
+}
+
+fn scan_repo_roots_recursive(dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<PathBuf>) {
+    if dir.join(".git").exists() {
+        out.push(dir.to_path_buf());
+        return;
+    }
+
+    if depth >= max_depth {
+        return;
+    }
+
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if !meta.is_dir() || is_link(&meta) {
+            continue;
+        }
+        if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+            if name.starts_with('.')
+                || matches!(
+                    name,
+                    "node_modules" | "target" | "dist" | "build" | "vendor" | ".venv" | "venv"
+                )
+            {
+                continue;
+            }
+        }
+        scan_repo_roots_recursive(&p, depth + 1, max_depth, out);
+    }
 }
 
 pub fn scan_git_repos(root_dir: &str, max_depth: usize) -> Result<Vec<ScannedRepo>, String> {
@@ -1536,13 +1895,16 @@ pub fn apply_account_to_repo(
     if key.is_some() && current.is_some() && managed.is_none() {
         return Err("仓库已设置自定义 core.sshCommand，请先确认 SSH 配置".into());
     }
+    let email = email.trim();
     let r1 = run_git(Some(repo_path), &["config", "--local", "user.name", name])?;
     if !r1.success {
         return Ok(r1);
     }
-    let r2 = run_git(Some(repo_path), &["config", "--local", "user.email", email])?;
-    if !r2.success {
-        return Ok(r2);
+    if !email.is_empty() {
+        let r2 = run_git(Some(repo_path), &["config", "--local", "user.email", email])?;
+        if !r2.success {
+            return Ok(r2);
+        }
     }
     if let Some(key) = key {
         let cmd = ssh_command(&key.replace('\\', "/"));
@@ -1553,33 +1915,58 @@ pub fn apply_account_to_repo(
             &["config", "--local", "--unset", "core.sshCommand"],
         )?;
     }
+    let (command, stdout) = if email.is_empty() {
+        (
+            format!("git config --local user.name \"{}\"", name),
+            format!("Applied {} to repository", name),
+        )
+    } else {
+        (
+            format!(
+                "git config --local user.name \"{}\" & user.email \"{}\"",
+                name, email
+            ),
+            format!("Applied {} <{}> to repository", name, email),
+        )
+    };
     Ok(GitCommandResult {
         success: true,
-        command: format!(
-            "git config --local user.name \"{}\" & user.email \"{}\"",
-            name, email
-        ),
-        stdout: format!("Applied {} <{}> to repository", name, email),
+        command,
+        stdout,
         stderr: String::new(),
     })
 }
 
 pub fn apply_account_global(name: &str, email: &str) -> Result<GitCommandResult, String> {
+    let email = email.trim();
     let r1 = run_git(None, &["config", "--global", "user.name", name])?;
     if !r1.success {
         return Ok(r1);
     }
-    let r2 = run_git(None, &["config", "--global", "user.email", email])?;
-    if !r2.success {
-        return Ok(r2);
+    if !email.is_empty() {
+        let r2 = run_git(None, &["config", "--global", "user.email", email])?;
+        if !r2.success {
+            return Ok(r2);
+        }
     }
+    let (command, stdout) = if email.is_empty() {
+        (
+            format!("git config --global user.name \"{}\"", name),
+            format!("Set global Git user.name to {}", name),
+        )
+    } else {
+        (
+            format!(
+                "git config --global user.name \"{}\" & user.email \"{}\"",
+                name, email
+            ),
+            format!("Set global Git identity to {} <{}>", name, email),
+        )
+    };
     Ok(GitCommandResult {
         success: true,
-        command: format!(
-            "git config --global user.name \"{}\" & user.email \"{}\"",
-            name, email
-        ),
-        stdout: format!("Set global Git identity to {} <{}>", name, email),
+        command,
+        stdout,
         stderr: String::new(),
     })
 }

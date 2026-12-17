@@ -1,7 +1,8 @@
 use crate::git;
 use crate::models::{
-    Account, BranchesAndTags, CommitDetail, CommitLogPage, DetectedGitAccount, FileDiff,
-    GitCommandResult, RepoSummary, ScannedRepo, WorkingTreeStatus, WorkspaceStore,
+    Account, BranchesAndTags, CommitDetail, CommitLogPage, DetectedGitAccount,
+    DirectoryAccountScanResult, FileDiff, GitCommandResult, RepoSummary, ScannedRepo,
+    WorkingTreeStatus, WorkspaceStore,
 };
 use crate::storage;
 use tauri::AppHandle;
@@ -77,6 +78,14 @@ pub fn move_repo_to_account(
 #[tauri::command]
 pub async fn detect_git_accounts() -> Result<Vec<DetectedGitAccount>, String> {
     blocking(move || git::detect_git_accounts()).await
+}
+
+#[tauri::command]
+pub async fn scan_git_accounts_in_dir(
+    root_dir: String,
+    max_depth: Option<usize>,
+) -> Result<DirectoryAccountScanResult, String> {
+    blocking(move || git::scan_git_accounts_in_dir(&root_dir, max_depth.unwrap_or(3))).await
 }
 
 #[tauri::command]

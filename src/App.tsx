@@ -12,6 +12,7 @@ import type {
   CommitNode,
   ConsoleEntry,
   DetectedGitAccount,
+  DirectoryScannedAccount,
   FileDiff,
   GitCommandResult,
   RepoEntry,
@@ -33,6 +34,7 @@ import {
   AccountModal,
   CreateBranchModal,
   DetectAccountsModal,
+  ImportAccountsFromDirModal,
   ScanReposModal,
 } from "./components/Modals";
 
@@ -94,6 +96,7 @@ export function App() {
   const [detectModalOpen, setDetectModalOpen] = useState(false);
   const [detectedAccounts, setDetectedAccounts] = useState<DetectedGitAccount[]>([]);
   const [loadingDetect, setLoadingDetect] = useState(false);
+  const [importDirAccountsModalOpen, setImportDirAccountsModalOpen] = useState(false);
   const [scanModalOpen, setScanModalOpen] = useState(false);
   const [createBranchModal, setCreateBranchModal] = useState<{
     open: boolean;
@@ -137,11 +140,6 @@ export function App() {
   const activeAccount = useMemo(
     () => store.accounts.find((a) => a.id === selectedAccountId) ?? null,
     [store.accounts, selectedAccountId]
-  );
-
-  const existingEmails = useMemo(
-    () => new Set(store.accounts.map((account) => account.email.trim().toLowerCase())),
-    [store.accounts]
   );
 
   const activeRepo = useMemo(
@@ -461,6 +459,7 @@ export function App() {
       const next = await gitService.upsertAccount(account);
       setStore(next);
       const saved =
+        (account.id ? next.accounts.find((a) => a.id === account.id) : undefined) ??
         next.accounts.find((a) => a.email === account.email && a.name === account.name) ??
         next.accounts[next.accounts.length - 1];
       if (saved && saved.id !== selectedAccountId) {
@@ -537,6 +536,102 @@ export function App() {
     setStore(latest);
     setDetectModalOpen(false);
     showToast(`成功导入 ${items.length} 个 Git 账号`);
+  };
+
+  const handleImportAccountsFromDir = async (
+    items: DirectoryScannedAccount[],
+    alsoImportRepos: boolean
+  ) => {
+    let latest = store;
+    let firstCreatedAccountId: string | null = null;
+    let firstAddedRepoId: string | null = null;
+    const addedRepoIds = new Set<string>();
+    const knownRepoIds = new Set(store.repos.map((repo) => repo.id));
+    let failedRepos = 0;
+
+    try {
+      for (let i = 0; i < items.length; i++) {
+        const d = items[i];
+        const prevAccountIds = new Set(latest.accounts.map((a) => a.id));
+        const provider =
+          d.provider && d.provider !== "custom"
+            ? d.provider
+            : d.email.toLowerCase().includes("github")
+            ? "github"
+            : d.email.toLowerCase().includes("gitlab")
+            ? "gitlab"
+            : d.email.toLowerCase().includes("gitee")
+            ? "gitee"
+            : d.email.toLowerCase().includes("bitbucket")
+            ? "bitbucket"
+            : d.provider || "custom";
+        latest = await gitService.upsertAccount({
+          id: "",
+          name: d.name,
+          email: d.email,
+          provider,
+          color: ACCOUNT_COLORS[latest.accounts.length % ACCOUNT_COLORS.length],
+          sshKeyPath: d.sshKeyPath ?? null,
+          notes: d.configSource ? `导入自 ${d.configSource}` : "导入自目录扫描",
+          createdAt: Date.now(),
+        });
+
+        const createdAccount =
+          latest.accounts.find((a) => !prevAccountIds.has(a.id)) ??
+          latest.accounts[latest.accounts.length - 1];
+        if (!createdAccount) continue;
+        if (!firstCreatedAccountId) firstCreatedAccountId = createdAccount.id;
+
+        if (alsoImportRepos) {
+          for (const repo of d.repos) {
+            try {
+              const [next, addedId] = await gitService.addRepo(
+                createdAccount.id,
+                repo.name,
+                repo.path
+              );
+              latest = next;
+              if (!knownRepoIds.has(addedId)) {
+                addedRepoIds.add(addedId);
+                if (createdAccount.id === firstCreatedAccountId && !firstAddedRepoId) {
+                  firstAddedRepoId = addedId;
+                }
+              }
+            } catch {
+              failedRepos++;
+            }
+          }
+        }
+      }
+
+      setStore(latest);
+      if (firstCreatedAccountId) {
+        setSelectedAccountId(firstCreatedAccountId);
+        setSelectedRepoId(
+          firstAddedRepoId ??
+            latest.repos.find((r) => r.accountId === firstCreatedAccountId)?.id ??
+            null
+        );
+      }
+      if (addedRepoIds.size > 0) {
+        void refreshSummaries(
+          latest.repos.filter((r) => r.id !== firstAddedRepoId && addedRepoIds.has(r.id))
+        );
+      }
+      setImportDirAccountsModalOpen(false);
+
+      const parts = [`成功导入 ${items.length} 个 Git 账号`];
+      if (alsoImportRepos && addedRepoIds.size > 0) {
+        parts.push(`同时导入 ${addedRepoIds.size} 个仓库`);
+      }
+      if (failedRepos > 0) {
+        parts.push(`${failedRepos} 个仓库导入失败`);
+      }
+      showToast(parts.join("，"), failedRepos > 0 ? "error" : "info");
+    } catch (e) {
+      if (latest !== store) setStore(latest);
+      showToast(`导入账号失败: ${String(e)}`, "error");
+    }
   };
 
   const handleAddRepo = async () => {
@@ -742,6 +837,7 @@ export function App() {
                 onDeleteAccount={handleDeleteAccount}
                 onApplyAccountGlobal={handleApplyAccountGlobal}
                 onOpenDetectAccounts={handleOpenDetectAccounts}
+                onOpenImportAccountsFromDir={() => setImportDirAccountsModalOpen(true)}
                 onAddRepo={handleAddRepo}
                 onOpenScanRepos={() => setScanModalOpen(true)}
                 onRemoveRepo={handleRemoveRepo}
@@ -1011,10 +1107,24 @@ export function App() {
       {detectModalOpen && (
         <DetectAccountsModal
           detected={detectedAccounts}
-          existingEmails={existingEmails}
+          existingAccounts={store.accounts}
           loading={loadingDetect}
           onClose={() => setDetectModalOpen(false)}
           onImport={handleImportDetectedAccounts}
+          onOpenImportFromDir={() => {
+            setDetectModalOpen(false);
+            setImportDirAccountsModalOpen(true);
+          }}
+        />
+      )}
+
+      {importDirAccountsModalOpen && (
+        <ImportAccountsFromDirModal
+          existingAccounts={store.accounts}
+          onClose={() => setImportDirAccountsModalOpen(false)}
+          onPickRoot={() => gitService.pickDirectory("选择要扫描 Git 账号的目录")}
+          onScan={(dir) => gitService.scanGitAccountsInDir(dir, 3)}
+          onImport={handleImportAccountsFromDir}
         />
       )}
 

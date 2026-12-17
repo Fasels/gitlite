@@ -32,6 +32,7 @@ interface AccountRepoSidebarProps {
   onDeleteAccount: (account: Account) => void;
   onApplyAccountGlobal: (account: Account) => void;
   onOpenDetectAccounts: () => void;
+  onOpenImportAccountsFromDir: () => void;
   onAddRepo: () => void;
   onOpenScanRepos: () => void;
   onRemoveRepo: (repo: RepoEntry) => void;
@@ -60,6 +61,7 @@ export const AccountRepoSidebar: React.FC<AccountRepoSidebarProps> = ({
   onDeleteAccount,
   onApplyAccountGlobal,
   onOpenDetectAccounts,
+  onOpenImportAccountsFromDir,
   onAddRepo,
   onOpenScanRepos,
   onRemoveRepo,
@@ -111,10 +113,17 @@ export const AccountRepoSidebar: React.FC<AccountRepoSidebarProps> = ({
           <div className="flex items-center gap-0.5">
             <button
               onClick={onOpenDetectAccounts}
-              title="从本机 Git 配置自动检测账号"
+              title="自动检测本机 Git 账号"
               className="p-1 rounded hover:bg-[var(--jb-bg-hover)] text-[var(--jb-text-secondary)] hover:text-[#548AF7] cursor-pointer"
             >
               <ScanSearch size={13} />
+            </button>
+            <button
+              onClick={onOpenImportAccountsFromDir}
+              title="从目录导入 Git 账号"
+              className="p-1 rounded hover:bg-[var(--jb-bg-hover)] text-[var(--jb-text-secondary)] hover:text-[#548AF7] cursor-pointer"
+            >
+              <FolderSearch size={13} />
             </button>
             <button
               onClick={onOpenAddAccount}
@@ -158,7 +167,7 @@ export const AccountRepoSidebar: React.FC<AccountRepoSidebarProps> = ({
                       </span>
                     </div>
                     <div className="text-[11px] font-mono-jb text-[var(--jb-text-muted)] truncate">
-                      {isLocal ? "沿用现有 Git 配置" : acc.email}
+                      {isLocal ? "沿用现有 Git 配置" : acc.email || "未设置提交邮箱"}
                     </div>
                   </div>
 

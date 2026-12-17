@@ -16,6 +16,7 @@ pub fn run() {
             commands::remove_repo,
             commands::move_repo_to_account,
             commands::detect_git_accounts,
+            commands::scan_git_accounts_in_dir,
             commands::scan_git_repos,
             commands::get_repo_summary,
             commands::get_branches_and_tags,

@@ -2,9 +2,10 @@ import type { Account, ChangedFile, RepoSummary } from "../types/git";
 
 export function identityMismatch(account: Account | null, summary?: RepoSummary | null) {
   const key = (path?: string | null) => (path ?? "").trim().replace(/\\/g, "/");
+  const accountEmail = account?.email.trim().toLowerCase() ?? "";
   return !!account && !!summary?.isGitRepo && (
     summary.effectiveUserName !== account.name ||
-    summary.effectiveUserEmail.toLowerCase() !== account.email.toLowerCase() ||
+    (!!accountEmail && summary.effectiveUserEmail.toLowerCase() !== accountEmail) ||
     key(summary.managedSshKeyPath) !== key(account.sshKeyPath)
   );
 }

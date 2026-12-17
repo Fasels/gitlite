@@ -7,6 +7,7 @@ import type {
   CommitDetail,
   CommitLogPage,
   DetectedGitAccount,
+  DirectoryAccountScanResult,
   FileDiff,
   GitCommandResult,
   RepoSummary,
@@ -77,6 +78,14 @@ export const gitService = {
   async detectGitAccounts(): Promise<DetectedGitAccount[]> {
     if (!isTauriRuntime()) return mockBackend.detectGitAccounts();
     return invoke<DetectedGitAccount[]>("detect_git_accounts");
+  },
+
+  async scanGitAccountsInDir(
+    rootDir: string,
+    maxDepth = 3
+  ): Promise<DirectoryAccountScanResult> {
+    if (!isTauriRuntime()) return mockBackend.scanGitAccountsInDir(rootDir);
+    return invoke<DirectoryAccountScanResult>("scan_git_accounts_in_dir", { rootDir, maxDepth });
   },
 
   async scanGitRepos(rootDir: string, maxDepth = 3): Promise<ScannedRepo[]> {

@@ -32,9 +32,18 @@ pub struct WorkspaceStore {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum AccountSource {
+    GitConfig,
+    GithubCli,
+    WindowsCredentials,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DetectedGitAccount {
     pub name: String,
     pub email: String,
+    pub source_kind: AccountSource,
     pub source: String,
     pub provider: Option<String>,
     pub login_host: Option<String>,
@@ -239,4 +248,22 @@ pub struct ScannedRepo {
     pub remote_url: Option<String>,
     pub user_email: Option<String>,
     pub current_branch: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryScannedAccount {
+    pub name: String,
+    pub email: String,
+    pub provider: String,
+    pub ssh_key_path: Option<String>,
+    pub config_source: String,
+    pub repos: Vec<ScannedRepo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryAccountScanResult {
+    pub scanned_repo_count: usize,
+    pub accounts: Vec<DirectoryScannedAccount>,
 }

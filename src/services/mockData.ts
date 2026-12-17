@@ -5,6 +5,7 @@ import type {
   CommitLogPage,
   CommitNode,
   DetectedGitAccount,
+  DirectoryAccountScanResult,
   FileDiff,
   GitCommandResult,
   RepoEntry,
@@ -641,17 +642,30 @@ class MockGitBackend {
       {
         name: "Fasels",
         email: "fasels@users.noreply.github.com",
+        sourceKind: "gitConfig",
         source: "~/.gitconfig",
       },
       {
         name: "Fasels Lin (Work)",
         email: "fasels.lin@corp-tech.io",
+        sourceKind: "gitConfig",
         source: "~/.gitconfig-work (includeIf)",
       },
       {
-        name: "OpenSource Bot",
+        name: "opensource-bot",
         email: "oss@fasels.dev",
-        source: "~/.gitconfig-oss (includeIf)",
+        sourceKind: "githubCli",
+        source: "GitHub CLI (github.com)",
+        provider: "github",
+        loginHost: "github.com",
+      },
+      {
+        name: "dev-work",
+        email: "",
+        sourceKind: "windowsCredentials",
+        source: "Windows 凭据管理器 (codeup.aliyun.com)",
+        provider: "custom",
+        loginHost: "codeup.aliyun.com",
       },
     ];
   }
@@ -673,6 +687,54 @@ class MockGitBackend {
         currentBranch: "develop",
       },
     ];
+  }
+
+  scanGitAccountsInDir(rootDir: string): DirectoryAccountScanResult {
+    const base = rootDir.replace(/[\\/]+$/, "");
+    return {
+      scannedRepoCount: 3,
+      accounts: [
+        {
+          name: "Corp Dev",
+          email: "corp.dev@acme-tech.io",
+          provider: "gitlab",
+          sshKeyPath: "~/.ssh/id_ed25519_acme",
+          configSource: `${base}/billing-service/.git/config 等 2 处配置`,
+          repos: [
+            {
+              name: "billing-service",
+              path: `${base}/billing-service`,
+              remoteUrl: "https://gitlab.acme-tech.io/platform/billing-service.git",
+              userEmail: "corp.dev@acme-tech.io",
+              currentBranch: "main",
+            },
+            {
+              name: "gateway-api",
+              path: `${base}/gateway-api`,
+              remoteUrl: "https://gitlab.acme-tech.io/platform/gateway-api.git",
+              userEmail: "corp.dev@acme-tech.io",
+              currentBranch: "develop",
+            },
+          ],
+        },
+        {
+          name: "Fasels",
+          email: "fasels@users.noreply.github.com",
+          provider: "github",
+          sshKeyPath: null,
+          configSource: `${base}/side-project/.git/config`,
+          repos: [
+            {
+              name: "side-project",
+              path: `${base}/side-project`,
+              remoteUrl: "https://github.com/Fasels/side-project.git",
+              userEmail: "fasels@users.noreply.github.com",
+              currentBranch: "main",
+            },
+          ],
+        },
+      ],
+    };
   }
 
   getRepoSummary(repoId: string, path: string): RepoSummary {
@@ -779,26 +841,36 @@ class MockGitBackend {
 
   applyAccountToRepo(path: string, name: string, email: string, sshKeyPath?: string | null): GitCommandResult {
     const d = this.getOrCreateRepo(path);
+    const trimmedEmail = email.trim();
     d.summary.managedSshKeyPath = sshKeyPath;
     d.summary.localUserName = name;
-    d.summary.localUserEmail = email;
     d.summary.effectiveUserName = name;
-    d.summary.effectiveUserEmail = email;
     d.working.userName = name;
-    d.working.userEmail = email;
+    if (trimmedEmail) {
+      d.summary.localUserEmail = trimmedEmail;
+      d.summary.effectiveUserEmail = trimmedEmail;
+      d.working.userEmail = trimmedEmail;
+    }
     return {
       success: true,
-      command: `git config --local user.name "${name}" && git config --local user.email "${email}"`,
-      stdout: `Applied ${name} <${email}> to ${path}`,
+      command: trimmedEmail
+        ? `git config --local user.name "${name}" && git config --local user.email "${trimmedEmail}"`
+        : `git config --local user.name "${name}"`,
+      stdout: trimmedEmail ? `Applied ${name} <${trimmedEmail}> to ${path}` : `Applied ${name} to ${path}`,
       stderr: "",
     };
   }
 
   applyAccountGlobal(name: string, email: string): GitCommandResult {
+    const trimmedEmail = email.trim();
     return {
       success: true,
-      command: `git config --global user.name "${name}" && git config --global user.email "${email}"`,
-      stdout: `Set global Git identity to ${name} <${email}>`,
+      command: trimmedEmail
+        ? `git config --global user.name "${name}" && git config --global user.email "${trimmedEmail}"`
+        : `git config --global user.name "${name}"`,
+      stdout: trimmedEmail
+        ? `Set global Git identity to ${name} <${trimmedEmail}>`
+        : `Set global Git user.name to ${name}`,
       stderr: "",
     };
   }

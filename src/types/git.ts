@@ -30,6 +30,7 @@ export interface WorkspaceStore {
 export interface DetectedGitAccount {
   name: string;
   email: string;
+  sourceKind: "gitConfig" | "githubCli" | "windowsCredentials";
   source: string;
   provider?: AccountProvider | string | null;
   loginHost?: string | null;
@@ -202,6 +203,20 @@ export interface ScannedRepo {
   remoteUrl?: string | null;
   userEmail?: string | null;
   currentBranch: string;
+}
+
+export interface DirectoryScannedAccount {
+  name: string;
+  email: string;
+  provider: AccountProvider | string;
+  sshKeyPath?: string | null;
+  configSource: string;
+  repos: ScannedRepo[];
+}
+
+export interface DirectoryAccountScanResult {
+  scannedRepoCount: number;
+  accounts: DirectoryScannedAccount[];
 }
 
 export interface ConsoleEntry {
